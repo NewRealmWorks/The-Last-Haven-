@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 0.7</title>
+  <title>The Last Haven — Prototype 0.9</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A tiny settlement-builder prototype · 0.7</div>
+      <div class="sub">A tiny settlement-builder prototype · 0.9</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood</span>
@@ -64,7 +64,7 @@
       <button data-build="stockpile">Stockpile · 8 wood</button>
       <button data-build="well">Well · 8 stone</button>
     </div>
-    <div class="panel" id="hint">Assign villagers to farms and lumber camps. Farms grow crops; lumber workers deliver wood to the stockpile.</div>
+    <div class="panel" id="hint">Farmers harvest crops and deliver food; lumber workers deliver wood to the stockpile.</div>
   </div>
 </div>
 <div id="help">WASD: move · Q/E: rotate · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
@@ -241,9 +241,9 @@ function building(type,x,z,initial=false,preview=false){
     g.userData.crops=crops;
     box(.8,.7,.8,mats.wood,-1.8,.35,-.8,g);
     if(!preview){
-      const baseRing=new THREE.Mesh(new THREE.RingGeometry(.62,.72,48),new THREE.MeshBasicMaterial({color:0x26372b,side:THREE.DoubleSide,transparent:true,opacity:.9}));
-      baseRing.rotation.x=-Math.PI/2;baseRing.position.set(0,2.75,0);g.add(baseRing);
-      const progressLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,2.77,0),new THREE.Vector3(0,2.77,.68)]),new THREE.LineBasicMaterial({color:0x9ed66b}));
+      const baseRing=new THREE.Mesh(new THREE.RingGeometry(.88,1.02,56),new THREE.MeshBasicMaterial({color:0x26372b,side:THREE.DoubleSide,transparent:true,opacity:.9}));
+      baseRing.rotation.x=-Math.PI/2;baseRing.position.set(0,3.65,0);g.add(baseRing);
+      const progressLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,3.67,0),new THREE.Vector3(0,3.67,.95)]),new THREE.LineBasicMaterial({color:0x9ed66b}));
       progressLine.name='farmProgress';g.add(progressLine);g.userData.progressLine=progressLine;
     }
   } else if(type==='lumber'){
@@ -281,7 +281,7 @@ function building(type,x,z,initial=false,preview=false){
   occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
   if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0,logMesh:null});
   if(type==='stockpile') stockpiles.push({x,z,group:g});
-  if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0});
+  if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0,phase:'working',carry:0,foodMesh:null});
   return g;
 }
 building('townhall',0,-3,true);
@@ -569,7 +569,7 @@ function updateFarmProgressVisual(farm, progress) {
     const segments=Math.max(2,Math.ceil(progress*48));
     for(let i=0;i<=segments;i++){
       const a=-Math.PI/2+(Math.PI*2*progress)*(i/segments);
-      points.push(new THREE.Vector3(Math.cos(a)*.67,2.77,Math.sin(a)*.67));
+      points.push(new THREE.Vector3(Math.cos(a)*.95,3.67,Math.sin(a)*.95));
     }
     line.geometry.dispose();
     line.geometry=new THREE.BufferGeometry().setFromPoints(points);
@@ -581,6 +581,24 @@ function updateFarmProgressVisual(farm, progress) {
     crop.material.color.setHex(progress>=.98?0xc5b84f:0x78984a);
   }
 }
+function makeCarriedFood(v) {
+  const load=new THREE.Group();
+  // A small produce basket with visible food, attached to the farmer's back.
+  const basket=new THREE.Mesh(new THREE.BoxGeometry(.42,.28,.32),mats.wood);
+  basket.position.set(0,1.05,-.22);
+  basket.castShadow=true;
+  load.add(basket);
+  const produceMat=new THREE.MeshStandardMaterial({color:0xd4b84e,roughness:.9});
+  const produceMat2=new THREE.MeshStandardMaterial({color:0x9c4937,roughness:.9});
+  for(let i=0;i<3;i++){
+    const fruit=new THREE.Mesh(new THREE.SphereGeometry(.105,7,5),i===1?produceMat2:produceMat);
+    fruit.position.set((i-1)*.13,1.24,-.22);
+    fruit.castShadow=true;
+    load.add(fruit);
+  }
+  v.g.add(load);
+  return load;
+}
 function updateFarmJobs(dt) {
   for(const farm of farms){
     if(!farm.worker){
@@ -588,11 +606,41 @@ function updateFarmJobs(dt) {
       if(farm.worker){
         farm.worker.job=farm;
         farm.worker.nameTag.setStatus('Farm');
+        farm.phase='working';
       }
     }
     const v=farm.worker;
     if(!v) { updateFarmProgressVisual(farm,0); continue; }
-    const workX=farm.x+1.15, workZ=farm.z+1.0;
+
+    const workX=farm.x+2.0, workZ=farm.z+1.65;
+    if(farm.phase==='toStockpile'){
+      const store=nearestStockpile(farm.x,farm.z);
+      if(!store) {
+        // Keep the harvested food with the farmer until a stockpile exists.
+        updateFarmProgressVisual(farm,0);
+        continue;
+      }
+      if(moveWorkerTo(v,store.x+1.5,store.z+1.1,dt)){
+        food+=farm.carry;
+        farm.carry=0;
+        refresh();
+        if(farm.foodMesh){v.g.remove(farm.foodMesh);farm.foodMesh=null;}
+        farm.phase='toFarm';
+        toast('A farmer delivered food to the stockpile.');
+      }
+      updateFarmProgressVisual(farm,0);
+      continue;
+    }
+
+    if(farm.phase==='toFarm'){
+      if(moveWorkerTo(v,workX,workZ,dt)){
+        farm.phase='working';
+        farm.timer=0;
+      }
+      updateFarmProgressVisual(farm,0);
+      continue;
+    }
+
     const dir=new THREE.Vector3(workX-v.g.position.x,0,workZ-v.g.position.z);
     if(dir.length()>.5){
       const distance=dir.length();
@@ -602,15 +650,18 @@ function updateFarmJobs(dt) {
       updateFarmProgressVisual(farm,0);
       continue;
     }
+
     v.g.rotation.y=Math.atan2(farm.x-v.g.position.x,farm.z-v.g.position.z);
     farm.timer+=dt;
     const progress=Math.min(1,farm.timer/FOOD_CYCLE_SECONDS);
     updateFarmProgressVisual(farm,progress);
     if(farm.timer>=FOOD_CYCLE_SECONDS){
       farm.timer-=FOOD_CYCLE_SECONDS;
-      food+=FOOD_PER_HARVEST;
-      refresh();
-      toast('A farm worker harvested food.');
+      farm.carry=FOOD_PER_HARVEST;
+      farm.foodMesh=makeCarriedFood(v);
+      farm.phase='toStockpile';
+      updateFarmProgressVisual(farm,0);
+      toast('A farmer harvested food and is carrying it to the stockpile.');
     }
   }
 }
