@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>The Last Haven — Prototype 0.1</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#17231d; color:#f4f0df; }
+    #game { position:fixed; inset:0; }
+    canvas { display:block; }
+    #hud { position:fixed; inset:0; pointer-events:none; display:flex; flex-direction:column; justify-content:space-between; padding:12px; }
+    .top { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+    .panel { pointer-events:auto; background:rgba(20,31,27,.88); border:1px solid rgba(235,225,190,.22); border-radius:12px; padding:10px 12px; box-shadow:0 5px 22px #0005; backdrop-filter:blur(8px); }
+    h1 { font-size:16px; margin:0 0 3px; letter-spacing:.04em; }
+    .sub { font-size:11px; color:#c6c7ad; }
+    #resources { display:flex; gap:12px; flex-wrap:wrap; font-size:12px; }
+    #resources b { color:#f1d68c; font-weight:650; }
+    #bottom { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; }
+    #tools { display:flex; flex-wrap:wrap; gap:7px; max-width:min(560px, 75vw); }
+    button { pointer-events:auto; border:1px solid #a6a17d; color:#f8f1dc; background:#34483b; border-radius:9px; padding:9px 12px; font-weight:600; font-size:12px; cursor:pointer; }
+    button.active { background:#8b6939; border-color:#f1d68c; color:#fff8e6; }
+    button:disabled { opacity:.45; }
+    #hint { max-width:250px; font-size:11px; line-height:1.4; color:#d6d5bd; }
+    #toast { position:fixed; left:50%; top:84px; transform:translateX(-50%); background:#18251f; border:1px solid #d5bd7a; padding:8px 12px; border-radius:9px; font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; }
+    #toast.show { opacity:1; }
+    #help { position:fixed; right:12px; bottom:78px; font-size:10px; color:#e2dfc8; background:#17231dcc; padding:8px 10px; border-radius:8px; pointer-events:none; }
+    @media(max-width:600px) {
+      #hud { padding:8px; }
+      .top { align-items:stretch; }
+      #resources { gap:7px; font-size:10px; }
+      .panel { padding:8px; }
+      #bottom { align-items:stretch; flex-direction:column-reverse; }
+      #tools { max-width:100%; }
+      button { padding:9px 10px; }
+      #hint { max-width:none; }
+      #help { bottom:122px; right:8px; }
+    }
+  </style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud">
+  <div class="top">
+    <div class="panel">
+      <h1>THE LAST HAVEN</h1>
+      <div class="sub">A tiny settlement-builder prototype · 0.1</div>
+    </div>
+    <div class="panel" id="resources">
+      <span>🌲 <b id="wood">40</b> wood</span>
+      <span>🪨 <b id="stone">25</b> stone</span>
+      <span>🍞 <b id="food">60</b> food</span>
+      <span>👥 <b id="pop">8</b> people</span>
+    </div>
+  </div>
+  <div id="bottom">
+    <div class="panel" id="tools">
+      <button class="active" data-build="select">Select</button>
+      <button data-build="house">House · 8 wood</button>
+      <button data-build="farm">Farm · 12 wood</button>
+      <button data-build="lumber">Lumber camp · 10 wood</button>
+      <button data-build="well">Well · 8 stone</button>
+    </div>
+    <div class="panel" id="hint">Choose a building, then tap an open patch of ground to place it. Villagers will wander around the settlement.</div>
+  </div>
+</div>
+<div id="help">Drag to rotate · Pinch / wheel to zoom · Right-drag to pan</div>
+<div id="toast"></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const mount = document.getElementById('game');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9bb6a2);
+scene.fog = new THREE.Fog(0x9bb6a2, 32, 75);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, .1, 150);
+camera.position.set(17, 20, 22);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+mount.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0,0,0);
+controls.enableDamping = true;
+controls.dampingFactor = .06;
+controls.maxPolarAngle = Math.PI * .46;
+controls.minDistance = 10;
+controls.maxDistance = 42;
+controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+controls.touches.ONE = THREE.TOUCH.ROTATE;
+controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+
+scene.add(new THREE.HemisphereLight(0xe8f3df, 0x59634b, 2.0));
+const sun = new THREE.DirectionalLight(0xffedc5, 2.4);
+sun.position.set(-12, 22, 10); sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.left=-28; sun.shadow.camera.right=28; sun.shadow.camera.top=28; sun.shadow.camera.bottom=-28;
+scene.add(sun);
+
+const mats = {
+  grass: new THREE.MeshStandardMaterial({color:0x78966b, roughness:1}),
+  grass2: new THREE.MeshStandardMaterial({color:0x86a174, roughness:1}),
+  path: new THREE.MeshStandardMaterial({color:0xb5a17a, roughness:1}),
+  wood: new THREE.MeshStandardMaterial({color:0x795238, roughness:1}),
+  roof: new THREE.MeshStandardMaterial({color:0x8b493b, roughness:1}),
+  stone: new THREE.MeshStandardMaterial({color:0x8b9289, roughness:1}),
+  leaf: new THREE.MeshStandardMaterial({color:0x426d4a, roughness:1}),
+  leaf2: new THREE.MeshStandardMaterial({color:0x5d8552, roughness:1}),
+  gold: new THREE.MeshStandardMaterial({color:0xd3b46c, roughness:.8})
+};
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60,60,1,1), mats.grass);
+ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; ground.name='ground'; scene.add(ground);
+
+// Gentle low-poly mounds around the edge
+for(let i=0;i<22;i++){
+  const a=i/22*Math.PI*2, r=22+(i%3)*2;
+  const mound=new THREE.Mesh(new THREE.DodecahedronGeometry(3+(i%4)*.5,0), new THREE.MeshStandardMaterial({color:[0x718b68,0x82966c,0x6b8061][i%3]}));
+  mound.position.set(Math.cos(a)*r,-1.1,Math.sin(a)*r); mound.scale.y=.35; mound.receiveShadow=true; scene.add(mound);
+}
+
+const raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
+const occupied=[];
+const villagers=[];
+let selected='select';
+let wood=40, stone=25, food=60, population=8;
+const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop')};
+function refresh(){ui.wood.textContent=wood;ui.stone.textContent=stone;ui.food.textContent=food;ui.pop.textContent=population;}
+function toast(msg){const el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),1700);}
+function mat(color){return new THREE.MeshStandardMaterial({color,roughness:1});}
+function box(w,h,d,material,x,y,z,parent=scene){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;}
+function cone(r,h,material,x,y,z,parent=scene, sides=5){const m=new THREE.Mesh(new THREE.ConeGeometry(r,h,sides),material);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m;}
+
+function makeTree(x,z,scale=1){
+  const g=new THREE.Group(); g.position.set(x,0,z); g.scale.setScalar(scale);
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.16,.23,1.2,5),mats.wood); trunk.position.y=.6; trunk.castShadow=true; g.add(trunk);
+  cone(.9,2.0,mats.leaf,0,2,0,g,6); cone(.65,1.5,mats.leaf2,0,2.8,0,g,6);
+  scene.add(g);
+}
+for(let i=0;i<45;i++){
+  const a=i*2.399, r=13+(i%7)*1.15;
+  makeTree(Math.cos(a)*r,Math.sin(a)*r,.7+(i%4)*.12);
+}
+
+function makePath(x,z,w,d){
+  const p=new THREE.Mesh(new THREE.BoxGeometry(w,.035,d),mats.path);p.position.set(x,.025,z);p.receiveShadow=true;scene.add(p);
+}
+makePath(0,2,2.1,18); makePath(0,-1,17,1.8);
+
+function building(type,x,z,initial=false){
+  const g=new THREE.Group(); g.position.set(x,0,z); g.userData.type=type;
+  if(type==='townhall'){
+    box(3.2,2.2,2.8,mats.stone,0,1.1,0,g);
+    const roofMat=mat(0x526c57); const roof=new THREE.Mesh(new THREE.ConeGeometry(2.35,1.5,4),roofMat);roof.position.set(0,2.95,0);roof.rotation.y=Math.PI/4;roof.castShadow=true;g.add(roof);
+    box(.65,1.25,.12,mats.wood,0,.63,1.43,g);
+    const flag=box(.06,1.2,.06,mats.gold,0,3.9,0,g); flag.rotation.z=-.08;
+  } else if(type==='house'){
+    box(2.0,1.35,1.8,mats.wood,0,.675,0,g);
+    const r=new THREE.Mesh(new THREE.ConeGeometry(1.55,1.25,4),mats.roof);r.position.y=1.95;r.rotation.y=Math.PI/4;r.castShadow=true;g.add(r);
+    box(.42,.8,.08,mats.gold,0,.4,.94,g);
+  } else if(type==='farm'){
+    const soil=mat(0x795d3c);box(3.2,.12,2.5,soil,0,.06,0,g);
+    for(let i=0;i<4;i++) for(let j=0;j<5;j++){
+      const crop=box(.12,.45,.12,mat(0x9ba94d),-1.15+j*.55,.32,-.8+i*.5,g); crop.rotation.z=.08;
+    }
+    box(.8,.7,.8,mats.wood,-1.8,.35,-.8,g);
+  } else if(type==='lumber'){
+    box(2.2,1.1,1.7,mats.wood,0,.55,0,g);
+    const roof=box(2.6,.18,2.1,mats.roof,0,1.2,0,g);roof.rotation.z=.08;
+    for(let i=0;i<3;i++){const log=new THREE.Mesh(new THREE.CylinderGeometry(.13,.13,1.2,6),mats.wood);log.rotation.z=Math.PI/2;log.position.set(.4,.18,.9+i*.25);log.castShadow=true;g.add(log);}
+  } else if(type==='well'){
+    const ring=new THREE.Mesh(new THREE.CylinderGeometry(.7,.8,.7,8),mats.stone);ring.position.y=.35;ring.castShadow=true;g.add(ring);
+    box(.12,1.7,.12,mats.wood,-.65,1.15,0,g);box(.12,1.7,.12,mats.wood,.65,1.15,0,g);
+    const roof=box(1.7,.15,1.1,mats.roof,0,2,0,g);roof.rotation.z=.12;
+  }
+  g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+  scene.add(g); occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
+  return g;
+}
+building('townhall',0,-3,true);
+building('house',-4,1,true);
+building('house',4,1,true);
+building('farm',-5,-5,true);
+makePath(0,0,1.3,9);
+
+function makeVillager(x,z,index){
+  const g=new THREE.Group();g.position.set(x,0,z);
+  const tunic=mat([0x9a6245,0x526f8b,0x9b874c,0x765b82][index%4]);
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(.22,.27,.72,6),tunic);body.position.y=.58;body.castShadow=true;g.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.2,8,6),mat(0xe0b68e));head.position.y=1.08;head.castShadow=true;g.add(head);
+  const hair=new THREE.Mesh(new THREE.SphereGeometry(.205,8,5),mat(index%2?0x594331:0x342c25));hair.position.set(0,1.19,0);hair.scale.y=.55;g.add(hair);
+  scene.add(g);
+  const angle=Math.random()*Math.PI*2, radius=3+Math.random()*5;
+  villagers.push({g,home:new THREE.Vector3(x,0,z),target:new THREE.Vector3(x+Math.cos(angle)*radius,0,z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6});
+}
+for(let i=0;i<8;i++) makeVillager((Math.random()-.5)*7,(Math.random()-.5)*6+2,i);
+
+const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},well:{wood:0,stone:8}};
+document.querySelectorAll('[data-build]').forEach(btn=>btn.addEventListener('click',()=>{
+  selected=btn.dataset.build;
+  document.querySelectorAll('[data-build]').forEach(b=>b.classList.toggle('active',b===btn));
+  toast(selected==='select'?'Select mode: tap a building.':`Place a ${selected}.`);
+}));
+
+function onPointerDown(e){
+  if(e.target.closest('#hud')) return;
+  const rect=renderer.domElement.getBoundingClientRect();
+  pointer.x=((e.clientX-rect.left)/rect.width)*2-1;
+  pointer.y=-((e.clientY-rect.top)/rect.height)*2+1;
+  raycaster.setFromCamera(pointer,camera);
+  const hit=raycaster.intersectObject(ground)[0];
+  if(!hit)return;
+  const x=Math.round(hit.point.x/2)*2, z=Math.round(hit.point.z/2)*2;
+  if(Math.abs(x)>17||Math.abs(z)>17){toast('Build closer to the settlement for now.');return;}
+  if(selected==='select'){toast('Settlement overview: keep your people supplied and expand carefully.');return;}
+  const c=costs[selected];
+  if(wood<c.wood||stone<c.stone){toast('Not enough resources.');return;}
+  if(occupied.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+1.1)){toast('That space is occupied.');return;}
+  building(selected,x,z);
+  wood-=c.wood; stone-=c.stone;
+  if(selected==='house'){population+=2;for(let i=0;i<2;i++)makeVillager(x+(Math.random()-.5),z+(Math.random()-.5),population+i);}
+  if(selected==='farm') food+=10;
+  if(selected==='lumber') wood+=4;
+  refresh();toast(`${selected[0].toUpperCase()+selected.slice(1)} built.`);
+}
+renderer.domElement.addEventListener('pointerdown',onPointerDown);
+
+const clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),.05), t=clock.elapsedTime;
+  for(const v of villagers){
+    const p=v.g.position, dir=v.target.clone().sub(p);dir.y=0;
+    if(dir.length()<.22){
+      const a=Math.random()*Math.PI*2,r=2+Math.random()*5;
+      v.target.set(v.home.x+Math.cos(a)*r,0,v.home.z+Math.sin(a)*r);
+    } else {
+      dir.normalize();p.addScaledVector(dir,v.speed*dt);
+      v.g.rotation.y=Math.atan2(dir.x,dir.z);
+    }
+    v.g.position.y=Math.abs(Math.sin(t*5+v.phase))*.045;
+  }
+  controls.update();renderer.render(scene,camera);
+}
+animate();
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+});
+refresh();
+</script>
+</body>
+</html>
