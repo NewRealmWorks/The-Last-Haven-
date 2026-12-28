@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 0.4</title>
+  <title>The Last Haven — Prototype 0.5</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -384,7 +384,7 @@ function moveWorkerTo(v, x, z, dt, arrive=0.55) {
   const dir=new THREE.Vector3(x-v.g.position.x,0,z-v.g.position.z);
   if(dir.length()<arrive) return true;
   dir.normalize();
-  v.g.position.addScaledVector(dir,Math.min(v.speed*1.7*dt,dir.length()));
+  v.g.position.addScaledVector(dir,Math.min(v.speed*2.0*dt,dir.length()));
   v.g.rotation.y=Math.atan2(dir.x,dir.z);
   return false;
 }
