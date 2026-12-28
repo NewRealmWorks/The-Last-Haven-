@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 0.9</title>
+  <title>The Last Haven — Prototype 1.0</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A tiny settlement-builder prototype · 0.9</div>
+      <div class="sub">A tiny settlement-builder prototype · 1.0</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood</span>
@@ -64,7 +64,7 @@
       <button data-build="stockpile">Stockpile · 8 wood</button>
       <button data-build="well">Well · 8 stone</button>
     </div>
-    <div class="panel" id="hint">Farmers harvest crops and deliver food; lumber workers deliver wood to the stockpile.</div>
+    <div class="panel" id="hint">Villagers visit the stockpile for food; farmers harvest crops and lumber workers gather wood.</div>
   </div>
 </div>
 <div id="help">WASD: move · Q/E: rotate · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
@@ -147,6 +147,9 @@ const ui={wood:document.getElementById('wood'),stone:document.getElementById('st
 const FOOD_PER_HARVEST=3;
 const FOOD_CYCLE_SECONDS=10;
 const FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE=1.5;
+const VILLAGER_EAT_INTERVAL=40;
+const VILLAGER_EAT_DURATION=2.2;
+const VILLAGER_NAMES=['Alden','Mira','Bram','Elara','Tobin','Rowan','Freya','Cedric','Nora','Gareth','Lina','Dorian','Pippa','Edric','Sella','Corin','Maeve','Harlan','Tessa','Oren'];
 function foodProductionPerMinute(){return farms.filter(f=>!!f.worker).length*FOOD_PER_HARVEST*60/FOOD_CYCLE_SECONDS;}
 function foodConsumptionPerMinute(){return population*FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE;}
 function refresh(){
@@ -334,10 +337,10 @@ function makeVillager(x,z,index){
   const head=new THREE.Mesh(new THREE.SphereGeometry(.2,8,6),mat(0xe0b68e));head.position.y=1.08;head.castShadow=true;g.add(head);
   const hair=new THREE.Mesh(new THREE.SphereGeometry(.205,8,5),mat(index%2?0x594331:0x342c25));hair.position.set(0,1.19,0);hair.scale.y=.55;g.add(hair);
   scene.add(g);
-  const name = `Villager ${index+1}`;
+  const name = VILLAGER_NAMES[index % VILLAGER_NAMES.length] + (index >= VILLAGER_NAMES.length ? ` ${Math.floor(index / VILLAGER_NAMES.length)+1}` : '');
   const nameTag = makeVillagerLabel(g, name);
   const angle=Math.random()*Math.PI*2, radius=3+Math.random()*5;
-  villagers.push({g,name,nameTag,home:new THREE.Vector3(x,0,z),target:new THREE.Vector3(x+Math.cos(angle)*radius,0,z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6});
+  villagers.push({g,name,nameTag,home:new THREE.Vector3(x,0,z),target:new THREE.Vector3(x+Math.cos(angle)*radius,0,z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6,hungerTimer:Math.random()*VILLAGER_EAT_INTERVAL,eatingState:'none',eatTimer:0,foodTarget:null});
 }
 for(let i=0;i<8;i++) makeVillager((Math.random()-.5)*7,(Math.random()-.5)*6+2,i);
 
@@ -517,7 +520,7 @@ function updateLumberJobs(dt) {
       if (camp.worker) { camp.worker.job=camp; camp.worker.nameTag.setStatus('Lumber'); }
     }
     const v=camp.worker;
-    if (!v) continue;
+    if (!v || v.eatingState !== 'none') continue;
     if (camp.phase==='idle') {
       camp.tree=nearestAvailableTree(camp.x,camp.z);
       if (!camp.tree) continue;
@@ -561,6 +564,54 @@ function updateLumberJobs(dt) {
   }
 }
 
+
+// Villagers individually visit a stockpile every 40 seconds and consume one food.
+function updateVillagerHunger(dt) {
+  for (const v of villagers) {
+    if (v.eatingState === 'none') {
+      v.hungerTimer += dt;
+      if (v.hungerTimer >= VILLAGER_EAT_INTERVAL) {
+        v.eatingState = 'seeking';
+        v.foodTarget = null;
+        v.nameTag.setStatus('Getting Food');
+      }
+    }
+
+    if (v.eatingState === 'seeking') {
+      const store = nearestStockpile(v.g.position.x, v.g.position.z);
+      if (!store) {
+        v.nameTag.setStatus('Hungry');
+        continue;
+      }
+      v.foodTarget = store;
+      if (food < 1) {
+        v.nameTag.setStatus('Hungry');
+        continue;
+      }
+      v.nameTag.setStatus('Getting Food');
+      if (moveWorkerTo(v, store.x + 1.5, store.z + 1.1, dt, 0.7)) {
+        if (food >= 1) {
+          food -= 1;
+          refresh();
+          v.eatingState = 'eating';
+          v.eatTimer = VILLAGER_EAT_DURATION;
+          v.nameTag.setStatus('Eating');
+          toast(`${v.name} is eating.`);
+        } else {
+          v.nameTag.setStatus('Hungry');
+        }
+      }
+    } else if (v.eatingState === 'eating') {
+      v.eatTimer -= dt;
+      if (v.eatTimer <= 0) {
+        v.eatingState = 'none';
+        v.hungerTimer = 0;
+        v.foodTarget = null;
+        v.nameTag.setStatus(v.job ? (v.job.worker === v && v.job.tree ? 'Lumber' : 'Farm') : 'Idle');
+      }
+    }
+  }
+}
 
 function updateFarmProgressVisual(farm, progress) {
   const line=farm.group.userData.progressLine;
@@ -611,6 +662,7 @@ function updateFarmJobs(dt) {
     }
     const v=farm.worker;
     if(!v) { updateFarmProgressVisual(farm,0); continue; }
+    if(v.eatingState !== 'none') { updateFarmProgressVisual(farm,0); continue; }
 
     const workX=farm.x+2.0, workZ=farm.z+1.65;
     if(farm.phase==='toStockpile'){
@@ -665,15 +717,8 @@ function updateFarmJobs(dt) {
     }
   }
 }
-let foodConsumptionAccumulator=0;
 function updateFoodConsumption(dt) {
-  foodConsumptionAccumulator+=dt;
-  const amount=population*FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE/60*dt;
-  food=Math.max(0,food-amount);
-  if(foodConsumptionAccumulator>=0.25){
-    foodConsumptionAccumulator=0;
-    refresh();
-  }
+  updateVillagerHunger(dt);
 }
 
 const clock=new THREE.Clock();
@@ -681,7 +726,7 @@ function animate(){
   requestAnimationFrame(animate);
   const dt=Math.min(clock.getDelta(),.05), t=clock.elapsedTime;
   for(const v of villagers){
-    if (v.job) continue;
+    if (v.job || v.eatingState !== 'none') continue;
     const p=v.g.position, dir=v.target.clone().sub(p);dir.y=0;
     if(dir.length()<.22){
       const a=Math.random()*Math.PI*2,r=2+Math.random()*5;
