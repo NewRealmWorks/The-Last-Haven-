@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 0.3</title>
+  <title>The Last Haven — Prototype 0.4</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -45,7 +45,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A tiny settlement-builder prototype · 0.3</div>
+      <div class="sub">A tiny settlement-builder prototype · 0.4</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood</span>
@@ -165,6 +165,52 @@ function makePath(x,z,w,d){
 }
 makePath(0,2,2.1,18); makePath(0,-1,17,1.8);
 
+
+function addBuildingLabel(group, type) {
+  const names = {
+    townhall: 'Town Hall',
+    house: 'House',
+    farm: 'Farm',
+    lumber: 'Lumber Camp',
+    stockpile: 'Stockpile',
+    well: 'Well'
+  };
+  const label = names[type] || type;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+
+  // A simple dark plaque keeps the temporary labels readable over the terrain.
+  ctx.fillStyle = 'rgba(24, 35, 29, 0.88)';
+  ctx.beginPath();
+  ctx.roundRect(12, 12, 488, 104, 22);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(235, 218, 166, 0.9)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff4d6';
+  ctx.font = 'bold 48px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 256, 65);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(3.6, 0.9, 1);
+  sprite.position.set(0, type === 'townhall' ? 4.6 : 2.8, 0);
+  sprite.renderOrder = 10;
+  group.add(sprite);
+}
+
 function building(type,x,z,initial=false){
   const g=new THREE.Group(); g.position.set(x,0,z); g.userData.type=type;
   if(type==='townhall'){
@@ -196,6 +242,7 @@ function building(type,x,z,initial=false){
     box(.12,1.7,.12,mats.wood,-.65,1.15,0,g);box(.12,1.7,.12,mats.wood,.65,1.15,0,g);
     const roof=box(1.7,.15,1.1,mats.roof,0,2,0,g);roof.rotation.z=.12;
   }
+  addBuildingLabel(g, type);
   g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
   scene.add(g); occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
   if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0});

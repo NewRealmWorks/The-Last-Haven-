@@ -1,33 +1,14 @@
-# The Last Haven — Prototype 0.3
+# The Last Haven — Prototype 0.4
 
-A small browser-based 3D settlement-builder prototype using Three.js.
+Temporary name tags have been added above every building (Town Hall, House, Farm, Lumber Camp, Stockpile, and Well). They are simple billboard-style labels intended to identify the placeholder models until proper building models are introduced.
 
-## Run locally
-Serve `index.html` from a local web server (ES modules are used, so opening the file directly may be blocked by some browsers).
+All gameplay and controls from Prototype 0.3 are retained.
 
-## Deploy to Cloudflare Pages
-Static site settings:
-- Framework preset: None
-- Build command: leave empty
-- Build output directory: `.` (repository root)
-- Root directory: default
+## Updating the live browser version
+1. Extract this ZIP.
+2. Upload `index.html` and `README.md` to the root of the GitHub repository, replacing the previous files.
+3. Commit the changes to the `main` branch.
+4. Wait for Cloudflare Pages to finish deploying.
+5. Open the production URL: https://the-last-haven.pages.dev/
 
-Three.js is loaded from jsDelivr at runtime, so the browser needs an internet connection.
-
-## Controls
-- W / A / S / D: move camera
-- Q / E: rotate camera
-- Left mouse + drag: pan camera
-- Right mouse + drag: rotate camera
-- Mouse wheel: zoom
-- Left click: place selected building
-- Hold Ctrl while clicking: keep selected building active
-
-## Lumber gathering
-1. Build a **Stockpile** (8 wood).
-2. Build a **Lumber camp** (10 wood).
-3. An available villager will automatically work at each lumber camp.
-4. The worker walks to a nearby tree, chops it, carries 3 wood back to the stockpile, and repeats.
-5. Trees can be harvested three times before disappearing.
-
-The stockpile is currently a functional delivery destination; stored resources are not visually represented inside it. This is an early prototype: workers are assigned automatically, one per lumber camp, and there is no manual job assignment or storage capacity yet.
+The production URL stays the same between deployments.
