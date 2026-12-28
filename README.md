@@ -1,12 +1,14 @@
-# The Last Haven — Prototype 0.6
+# The Last Haven — Prototype 0.7
 
 ## Changes
-- Villagers now have name tags in the format `(Status) Name`, e.g. `(Idle) Villager 1` or `(Lumber) Villager 1`.
-- When a villager is assigned to a lumber camp, the tag changes from Idle to Lumber.
-- When selecting a building to place, a translucent full-building silhouette follows the cursor.
-- The placement silhouette is green when placement is valid and red when blocked, out of bounds, unaffordable, or missing the required stockpile.
-- The preview is only visual; it does not consume resources or reserve space. Actual placement still uses the existing placement rules.
-- Existing game systems and controls are retained.
+- Lumber workers visibly carry a small log while returning to the stockpile. The log is removed when the wood is delivered.
+- Farms automatically assign one available villager. The villager walks to the farm and works there.
+- Each staffed farm completes a crop cycle every 10 seconds and harvests 3 food.
+- A circular progress indicator above each farm fills during the crop cycle. Crops also visibly grow during the cycle and change appearance when ready.
+- Food is consumed continuously according to population: 1.5 food per villager per minute.
+- The resource HUD displays food production and consumption per minute. Each staffed farm produces 18 food per minute on average.
+- With the starting population of 8 and one staffed farm, the settlement begins with a small food surplus.
+- All other controls and systems from Prototype 0.6 are retained.
 
 ## Updating
 1. Extract this ZIP.

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 0.5</title>
+  <title>The Last Haven — Prototype 0.7</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -17,6 +17,7 @@
     .sub { font-size:11px; color:#c6c7ad; }
     #resources { display:flex; gap:12px; flex-wrap:wrap; font-size:12px; }
     #resources b { color:#f1d68c; font-weight:650; }
+    #foodRate { color:#c6c7ad; font-size:10px; white-space:nowrap; }
     #bottom { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; }
     #tools { display:flex; flex-wrap:wrap; gap:7px; max-width:min(560px, 75vw); }
     button { pointer-events:auto; border:1px solid #a6a17d; color:#f8f1dc; background:#34483b; border-radius:9px; padding:9px 12px; font-weight:600; font-size:12px; cursor:pointer; }
@@ -45,12 +46,12 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A tiny settlement-builder prototype · 0.6</div>
+      <div class="sub">A tiny settlement-builder prototype · 0.7</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood</span>
       <span>🪨 <b id="stone">25</b> stone</span>
-      <span>🍞 <b id="food">60</b> food</span>
+      <span>🍞 <b id="food">60</b> food <small id="foodRate">+18/min · −12/min</small></span>
       <span>👥 <b id="pop">8</b> people</span>
     </div>
   </div>
@@ -63,7 +64,7 @@
       <button data-build="stockpile">Stockpile · 8 wood</button>
       <button data-build="well">Well · 8 stone</button>
     </div>
-    <div class="panel" id="hint">Build a stockpile and lumber camp. Lumber workers will chop nearby trees and deliver wood to the stockpile.</div>
+    <div class="panel" id="hint">Assign villagers to farms and lumber camps. Farms grow crops; lumber workers deliver wood to the stockpile.</div>
   </div>
 </div>
 <div id="help">WASD: move · Q/E: rotate · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
@@ -139,10 +140,19 @@ const villagers=[];
 const trees=[];
 const lumberCamps=[];
 const stockpiles=[];
+const farms=[];
 let selected='select';
 let wood=40, stone=25, food=60, population=8;
-const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop')};
-function refresh(){ui.wood.textContent=wood;ui.stone.textContent=stone;ui.food.textContent=food;ui.pop.textContent=population;}
+const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop'),foodRate:document.getElementById('foodRate')};
+const FOOD_PER_HARVEST=3;
+const FOOD_CYCLE_SECONDS=10;
+const FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE=1.5;
+function foodProductionPerMinute(){return farms.filter(f=>!!f.worker).length*FOOD_PER_HARVEST*60/FOOD_CYCLE_SECONDS;}
+function foodConsumptionPerMinute(){return population*FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE;}
+function refresh(){
+  ui.wood.textContent=wood;ui.stone.textContent=stone;ui.food.textContent=Math.floor(food);ui.pop.textContent=population;
+  if(ui.foodRate) ui.foodRate.textContent=`+${foodProductionPerMinute().toFixed(0)}/min · −${foodConsumptionPerMinute().toFixed(0)}/min`;
+}
 function toast(msg){const el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),1700);}
 function mat(color){return new THREE.MeshStandardMaterial({color,roughness:1});}
 function box(w,h,d,material,x,y,z,parent=scene){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;}
@@ -224,10 +234,18 @@ function building(type,x,z,initial=false,preview=false){
     box(.42,.8,.08,mats.gold,0,.4,.94,g);
   } else if(type==='farm'){
     const soil=mat(0x795d3c);box(3.2,.12,2.5,soil,0,.06,0,g);
+    const crops=[];
     for(let i=0;i<4;i++) for(let j=0;j<5;j++){
-      const crop=box(.12,.45,.12,mat(0x9ba94d),-1.15+j*.55,.32,-.8+i*.5,g); crop.rotation.z=.08;
+      const crop=box(.12,.45,.12,mat(0x9ba94d),-1.15+j*.55,.32,-.8+i*.5,g); crop.rotation.z=.08; crops.push(crop);
     }
+    g.userData.crops=crops;
     box(.8,.7,.8,mats.wood,-1.8,.35,-.8,g);
+    if(!preview){
+      const baseRing=new THREE.Mesh(new THREE.RingGeometry(.62,.72,48),new THREE.MeshBasicMaterial({color:0x26372b,side:THREE.DoubleSide,transparent:true,opacity:.9}));
+      baseRing.rotation.x=-Math.PI/2;baseRing.position.set(0,2.75,0);g.add(baseRing);
+      const progressLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,2.77,0),new THREE.Vector3(0,2.77,.68)]),new THREE.LineBasicMaterial({color:0x9ed66b}));
+      progressLine.name='farmProgress';g.add(progressLine);g.userData.progressLine=progressLine;
+    }
   } else if(type==='lumber'){
     box(2.2,1.1,1.7,mats.wood,0,.55,0,g);
     const roof=box(2.6,.18,2.1,mats.roof,0,1.2,0,g);roof.rotation.z=.08;
@@ -261,8 +279,9 @@ function building(type,x,z,initial=false,preview=false){
   scene.add(g);
   if (preview) return g;
   occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
-  if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0});
+  if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0,logMesh:null});
   if(type==='stockpile') stockpiles.push({x,z,group:g});
+  if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0});
   return g;
 }
 building('townhall',0,-3,true);
@@ -521,6 +540,11 @@ function updateLumberJobs(dt) {
           camp.tree.group.scale.multiplyScalar(.82);
         }
         camp.carry=3;
+        if(camp.logMesh) v.g.remove(camp.logMesh);
+        camp.logMesh=new THREE.Group();
+        const carriedLog=new THREE.Mesh(new THREE.CylinderGeometry(.10,.10,.9,6),mats.wood);
+        carriedLog.rotation.z=Math.PI/2;carriedLog.position.set(0,1.0,.28);carriedLog.castShadow=true;
+        camp.logMesh.add(carriedLog);v.g.add(camp.logMesh);
         camp.phase='toStockpile';
       }
     } else if (camp.phase==='toStockpile') {
@@ -528,11 +552,76 @@ function updateLumberJobs(dt) {
       if (!store) { camp.phase='idle'; continue; }
       if (moveWorkerTo(v,store.x+1.5,store.z+1.1,dt)) {
         wood+=camp.carry; camp.carry=0; refresh();
+        if(camp.logMesh){v.g.remove(camp.logMesh);camp.logMesh=null;}
         camp.phase='idle';
         // Return worker to camp area before the next task.
         camp.tree=null;
       }
     }
+  }
+}
+
+
+function updateFarmProgressVisual(farm, progress) {
+  const line=farm.group.userData.progressLine;
+  if(line){
+    const points=[];
+    const segments=Math.max(2,Math.ceil(progress*48));
+    for(let i=0;i<=segments;i++){
+      const a=-Math.PI/2+(Math.PI*2*progress)*(i/segments);
+      points.push(new THREE.Vector3(Math.cos(a)*.67,2.77,Math.sin(a)*.67));
+    }
+    line.geometry.dispose();
+    line.geometry=new THREE.BufferGeometry().setFromPoints(points);
+  }
+  const crops=farm.group.userData.crops||[];
+  const growth=.35+.65*progress;
+  for(const crop of crops){
+    crop.scale.y=growth;
+    crop.material.color.setHex(progress>=.98?0xc5b84f:0x78984a);
+  }
+}
+function updateFarmJobs(dt) {
+  for(const farm of farms){
+    if(!farm.worker){
+      farm.worker=villagers.find(v=>!v.job);
+      if(farm.worker){
+        farm.worker.job=farm;
+        farm.worker.nameTag.setStatus('Farm');
+      }
+    }
+    const v=farm.worker;
+    if(!v) { updateFarmProgressVisual(farm,0); continue; }
+    const workX=farm.x+1.15, workZ=farm.z+1.0;
+    const dir=new THREE.Vector3(workX-v.g.position.x,0,workZ-v.g.position.z);
+    if(dir.length()>.5){
+      const distance=dir.length();
+      dir.normalize();
+      v.g.position.addScaledVector(dir,Math.min(v.speed*1.65*dt,distance));
+      v.g.rotation.y=Math.atan2(dir.x,dir.z);
+      updateFarmProgressVisual(farm,0);
+      continue;
+    }
+    v.g.rotation.y=Math.atan2(farm.x-v.g.position.x,farm.z-v.g.position.z);
+    farm.timer+=dt;
+    const progress=Math.min(1,farm.timer/FOOD_CYCLE_SECONDS);
+    updateFarmProgressVisual(farm,progress);
+    if(farm.timer>=FOOD_CYCLE_SECONDS){
+      farm.timer-=FOOD_CYCLE_SECONDS;
+      food+=FOOD_PER_HARVEST;
+      refresh();
+      toast('A farm worker harvested food.');
+    }
+  }
+}
+let foodConsumptionAccumulator=0;
+function updateFoodConsumption(dt) {
+  foodConsumptionAccumulator+=dt;
+  const amount=population*FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE/60*dt;
+  food=Math.max(0,food-amount);
+  if(foodConsumptionAccumulator>=0.25){
+    foodConsumptionAccumulator=0;
+    refresh();
   }
 }
 
@@ -553,7 +642,9 @@ function animate(){
     v.g.position.y=Math.abs(Math.sin(t*5+v.phase))*.045;
   }
   moveCameraWithKeys(dt);
+  updateFarmJobs(dt);
   updateLumberJobs(dt);
+  updateFoodConsumption(dt);
   controls.update();renderer.render(scene,camera);
 }
 animate();
