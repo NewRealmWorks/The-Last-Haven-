@@ -1,4 +1,4 @@
-# The Last Haven — Prototype 0.1
+# The Last Haven — Prototype 0.2
 
 A small browser-based 3D settlement-builder prototype using Three.js.
 
@@ -9,13 +9,18 @@ Open `index.html` from a local web server (ES modules are used, so opening the f
 This is a static site:
 - Framework preset: None
 - Build command: leave empty
-- Build output directory: `/` (or `.` if the dashboard asks for a relative directory)
+- Build output directory: `.` (repository root)
 - Root directory: leave default
 
 The Three.js library is loaded from jsDelivr at runtime, so the browser needs an internet connection.
 
 ## Controls
-- Drag: rotate camera
-- Pinch / mouse wheel: zoom
-- Right-drag: pan
-- Choose a building button, then tap/click open terrain to place it
+- W / A / S / D: move the camera across the map
+- Left mouse button + drag: pan camera
+- Right mouse button + drag: rotate camera
+- Mouse wheel: zoom
+- Left click on open ground: place the selected building
+- Hold Ctrl while clicking: keep the selected building active for repeated placement
+- Without Ctrl, successful placement returns to Select mode
+
+The pointer movement threshold prevents a camera pan from accidentally placing a building.
