@@ -45,7 +45,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A tiny settlement-builder prototype · 0.4</div>
+      <div class="sub">A tiny settlement-builder prototype · 0.6</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood</span>
@@ -211,7 +211,7 @@ function addBuildingLabel(group, type) {
   group.add(sprite);
 }
 
-function building(type,x,z,initial=false){
+function building(type,x,z,initial=false,preview=false){
   const g=new THREE.Group(); g.position.set(x,0,z); g.userData.type=type;
   if(type==='townhall'){
     box(3.2,2.2,2.8,mats.stone,0,1.1,0,g);
@@ -242,9 +242,25 @@ function building(type,x,z,initial=false){
     box(.12,1.7,.12,mats.wood,-.65,1.15,0,g);box(.12,1.7,.12,mats.wood,.65,1.15,0,g);
     const roof=box(1.7,.15,1.1,mats.roof,0,2,0,g);roof.rotation.z=.12;
   }
-  addBuildingLabel(g, type);
-  g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
-  scene.add(g); occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
+  if (!preview) addBuildingLabel(g, type);
+  g.traverse(o=>{
+    if(o.isMesh){
+      o.castShadow=!preview; o.receiveShadow=!preview;
+      if(preview){
+        const source = Array.isArray(o.material) ? o.material : [o.material];
+        const ghostMats = source.map(m=>{
+          const ghost=m.clone();
+          ghost.transparent=true; ghost.opacity=.38; ghost.depthWrite=false;
+          ghost.color.set(0x70e090);
+          return ghost;
+        });
+        o.material=Array.isArray(o.material)?ghostMats:ghostMats[0];
+      }
+    }
+  });
+  scene.add(g);
+  if (preview) return g;
+  occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
   if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0});
   if(type==='stockpile') stockpiles.push({x,z,group:g});
   return g;
@@ -255,6 +271,43 @@ building('house',4,1,true);
 building('farm',-5,-5,true);
 makePath(0,0,1.3,9);
 
+
+function makeVillagerLabel(group, name) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 112;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture, transparent: true, depthTest: false, depthWrite: false
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(2.8, 0.62, 1);
+  sprite.position.set(0, 1.85, 0);
+  sprite.renderOrder = 11;
+  group.add(sprite);
+
+  function setStatus(status) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(24, 35, 29, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(8, 8, 496, 96, 20);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(235, 218, 166, 0.9)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.fillStyle = '#fff4d6';
+    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`(${status}) ${name}`, 256, 57);
+    texture.needsUpdate = true;
+  }
+  setStatus('Idle');
+  return { setStatus };
+}
+
 function makeVillager(x,z,index){
   const g=new THREE.Group();g.position.set(x,0,z);
   const tunic=mat([0x9a6245,0x526f8b,0x9b874c,0x765b82][index%4]);
@@ -262,30 +315,77 @@ function makeVillager(x,z,index){
   const head=new THREE.Mesh(new THREE.SphereGeometry(.2,8,6),mat(0xe0b68e));head.position.y=1.08;head.castShadow=true;g.add(head);
   const hair=new THREE.Mesh(new THREE.SphereGeometry(.205,8,5),mat(index%2?0x594331:0x342c25));hair.position.set(0,1.19,0);hair.scale.y=.55;g.add(hair);
   scene.add(g);
+  const name = `Villager ${index+1}`;
+  const nameTag = makeVillagerLabel(g, name);
   const angle=Math.random()*Math.PI*2, radius=3+Math.random()*5;
-  villagers.push({g,home:new THREE.Vector3(x,0,z),target:new THREE.Vector3(x+Math.cos(angle)*radius,0,z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6});
+  villagers.push({g,name,nameTag,home:new THREE.Vector3(x,0,z),target:new THREE.Vector3(x+Math.cos(angle)*radius,0,z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6});
 }
 for(let i=0;i<8;i++) makeVillager((Math.random()-.5)*7,(Math.random()-.5)*6+2,i);
 
 const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},stockpile:{wood:8,stone:0},well:{wood:0,stone:8}};
 document.querySelectorAll('[data-build]').forEach(btn=>btn.addEventListener('click',()=>{
   selected=btn.dataset.build;
+  ensureBuildingPreview();
   document.querySelectorAll('[data-build]').forEach(b=>b.classList.toggle('active',b===btn));
   toast(selected==='select'?'Select mode: tap a building.':`Place a ${selected}.`);
 }));
 
 function setSelected(mode) {
   selected = mode;
+  ensureBuildingPreview();
   document.querySelectorAll('[data-build]').forEach(b => b.classList.toggle('active', b.dataset.build === mode));
 }
-function placeAtPointer(e) {
+
+let buildingPreview = null;
+let previewType = null;
+let previewValid = false;
+
+function updatePreviewMaterial(valid) {
+  if (!buildingPreview) return;
+  buildingPreview.traverse(o=>{
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) m.color.set(valid ? 0x70e090 : 0xe06b63);
+  });
+}
+function ensureBuildingPreview() {
+  if (selected === 'select') {
+    if (buildingPreview) scene.remove(buildingPreview);
+    buildingPreview = null; previewType = null;
+    return;
+  }
+  if (previewType === selected && buildingPreview) return;
+  if (buildingPreview) scene.remove(buildingPreview);
+  previewType = selected;
+  buildingPreview = building(selected, 0, 0, false, true);
+}
+function getBuildPoint(e) {
   const rect=renderer.domElement.getBoundingClientRect();
   pointer.x=((e.clientX-rect.left)/rect.width)*2-1;
   pointer.y=-((e.clientY-rect.top)/rect.height)*2+1;
   raycaster.setFromCamera(pointer,camera);
   const hit=raycaster.intersectObject(ground)[0];
-  if(!hit)return;
-  const x=Math.round(hit.point.x/2)*2, z=Math.round(hit.point.z/2)*2;
+  if(!hit) return null;
+  return {x:Math.round(hit.point.x/2)*2,z:Math.round(hit.point.z/2)*2};
+}
+function updateBuildingPreview(e) {
+  if (selected === 'select') { ensureBuildingPreview(); return; }
+  ensureBuildingPreview();
+  const point=getBuildPoint(e);
+  if (!point || !buildingPreview) return;
+  buildingPreview.position.set(point.x,0,point.z);
+  const c=costs[selected];
+  previewValid = Math.abs(point.x)<=17 && Math.abs(point.z)<=17 &&
+    wood>=c.wood && stone>=c.stone &&
+    !(selected==='lumber' && stockpiles.length===0) &&
+    !occupied.some(o=>Math.hypot(o.x-point.x,o.z-point.z)<o.r+1.1);
+  updatePreviewMaterial(previewValid);
+}
+
+function placeAtPointer(e) {
+  const point=getBuildPoint(e);
+  if(!point)return;
+  const {x,z}=point;
   if(Math.abs(x)>17||Math.abs(z)>17){toast('Build closer to the settlement for now.');return;}
   if(selected==='select'){toast('Settlement overview: keep your people supplied and expand carefully.');return;}
   const c=costs[selected];
@@ -300,6 +400,7 @@ function placeAtPointer(e) {
   refresh();toast(`${builtType[0].toUpperCase()+builtType.slice(1)} built.`);
   // Ctrl keeps the current building tool active for repeated placement.
   if (!e.ctrlKey) setSelected('select');
+  else ensureBuildingPreview();
 }
 
 // WASD camera movement. Move both the camera and its orbit target so the
@@ -344,11 +445,13 @@ function moveCameraWithKeys(dt) {
 // OrbitControls handles the actual drag; we only place on a short click.
 let placementPointer = null;
 const DRAG_THRESHOLD = 6;
+renderer.domElement.addEventListener('pointerenter', e => updateBuildingPreview(e));
 renderer.domElement.addEventListener('pointerdown', e => {
   if (e.button !== 0 || e.target.closest('#hud')) return;
   placementPointer = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
 });
 renderer.domElement.addEventListener('pointermove', e => {
+  updateBuildingPreview(e);
   if (!placementPointer || placementPointer.id !== e.pointerId) return;
   if (Math.hypot(e.clientX - placementPointer.x, e.clientY - placementPointer.y) > DRAG_THRESHOLD) {
     placementPointer.moved = true;
@@ -392,7 +495,7 @@ function updateLumberJobs(dt) {
   for (const camp of lumberCamps) {
     if (!camp.worker) {
       camp.worker=villagers.find(v=>!v.job);
-      if (camp.worker) camp.worker.job=camp;
+      if (camp.worker) { camp.worker.job=camp; camp.worker.nameTag.setStatus('Lumber'); }
     }
     const v=camp.worker;
     if (!v) continue;

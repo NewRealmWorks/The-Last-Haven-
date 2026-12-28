@@ -1,13 +1,15 @@
-# The Last Haven — Prototype 0.5
+# The Last Haven — Prototype 0.6
 
-## Change in this version
-- Lumber workers move slightly faster while travelling between trees and the stockpile. Their working travel-speed multiplier increased from 1.7× to 2.0× their individual base speed.
-- Idle villagers keep their previous movement speed.
-- All other gameplay and controls are retained from Prototype 0.4.
+## Changes
+- Villagers now have name tags in the format `(Status) Name`, e.g. `(Idle) Villager 1` or `(Lumber) Villager 1`.
+- When a villager is assigned to a lumber camp, the tag changes from Idle to Lumber.
+- When selecting a building to place, a translucent full-building silhouette follows the cursor.
+- The placement silhouette is green when placement is valid and red when blocked, out of bounds, unaffordable, or missing the required stockpile.
+- The preview is only visual; it does not consume resources or reserve space. Actual placement still uses the existing placement rules.
+- Existing game systems and controls are retained.
 
-## Updating the live browser version
+## Updating
 1. Extract this ZIP.
-2. Upload `index.html` and `README.md` to the root of the GitHub repository, replacing the previous files.
-3. Commit the changes to the `main` branch.
-4. Wait for Cloudflare Pages to finish deploying.
-5. Open https://the-last-haven.pages.dev/ and refresh.
+2. Upload `index.html` and `README.md` to the root of the GitHub repository, replacing the previous versions.
+3. Commit to `main` and wait for Cloudflare Pages to deploy.
+4. Refresh https://the-last-haven.pages.dev/
