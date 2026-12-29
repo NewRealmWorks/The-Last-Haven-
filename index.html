@@ -322,12 +322,14 @@ function movementWaypoint(x,z,tx,tz,ignore=null){
   let fallback=null,fallbackScore=Infinity;
   for(const b of buildingObstacles){
     if(b===ignore) continue;
-    const pad=NPC_RADIUS+.22;
-    const corners=[
-      [b.x-b.hx-pad,b.z-b.hz-pad],[b.x+b.hx+pad,b.z-b.hz-pad],
-      [b.x-b.hx-pad,b.z+b.hz+pad],[b.x+b.hx+pad,b.z+b.hz+pad]
-    ];
-    for(const [cx,cz] of corners){
+    // Search around the full perimeter, not just the four corners.
+    const pad=NPC_RADIUS+.38;
+    const left=b.x-b.hx-pad, right=b.x+b.hx+pad;
+    const top=b.z-b.hz-pad, bottom=b.z+b.hz+pad;
+    const candidates=[[left,top],[right,top],[left,bottom],[right,bottom],
+      [b.x,top],[b.x,bottom],[left,b.z],[right,b.z]];
+    for(const [cx,cz] of candidates){
+      if(pointBlocked(cx,cz,NPC_RADIUS,ignore)) continue;
       if(!segmentClear(x,z,cx,cz,ignore)) continue;
       const score=Math.hypot(cx-x,cz-z)+Math.hypot(tx-cx,tz-cz);
       if(score<fallbackScore){fallbackScore=score;fallback={x:cx,z:cz};}
@@ -335,9 +337,27 @@ function movementWaypoint(x,z,tx,tz,ignore=null){
       if(score<bestScore){bestScore=score;best={x:cx,z:cz};}
     }
   }
-  // If more than one building blocks the route, move around the nearest
-  // obstacle first; the next waypoint is recalculated on the following frame.
   return best||fallback;
+}
+
+// Interaction positions sit safely outside the building collision footprint.
+function buildingInteractionPoint(buildingRef, actorX, actorZ){
+  const obstacle=buildingObstacles.find(b=>b.obj===buildingRef.group) ||
+    buildingObstacles.find(b=>Math.abs(b.x-buildingRef.x)<.001 && Math.abs(b.z-buildingRef.z)<.001);
+  if(!obstacle) return {x:buildingRef.x+2.1,z:buildingRef.z};
+  const pad=NPC_RADIUS+.48;
+  const candidates=[
+    {x:obstacle.x-obstacle.hx-pad,z:obstacle.z},
+    {x:obstacle.x+obstacle.hx+pad,z:obstacle.z},
+    {x:obstacle.x,z:obstacle.z-obstacle.hz-pad},
+    {x:obstacle.x,z:obstacle.z+obstacle.hz+pad},
+    {x:obstacle.x-obstacle.hx-pad,z:obstacle.z-obstacle.hz-pad},
+    {x:obstacle.x+obstacle.hx+pad,z:obstacle.z-obstacle.hz-pad},
+    {x:obstacle.x-obstacle.hx-pad,z:obstacle.z+obstacle.hz+pad},
+    {x:obstacle.x+obstacle.hx+pad,z:obstacle.z+obstacle.hz+pad}
+  ];
+  candidates.sort((a,b)=>Math.hypot(a.x-actorX,a.z-actorZ)-Math.hypot(b.x-actorX,b.z-actorZ));
+  return candidates.find(pt=>!pointBlocked(pt.x,pt.z,NPC_RADIUS,obstacle)) || candidates[0];
 }
 function moveActorToward(v,x,z,dt,arrive=.55,speedScale=2,ignore=null,paintTrail=true){
   const p=v.g.position;
@@ -689,7 +709,8 @@ function updateLumberJobs(dt) {
       const store=nearestStockpile(camp.x,camp.z);
       if (!store) { camp.phase='idle'; continue; }
       if (woodCapacity()-wood < camp.carry) continue;
-      if (moveWorkerTo(v,store.x+2.25,store.z+.35,dt)) {
+      const approach=buildingInteractionPoint(store,v.g.position.x,v.g.position.z);
+      if (moveWorkerTo(v,approach.x,approach.z,dt)) {
         wood+=camp.carry; camp.carry=0; refresh();
         if(camp.logMesh){v.g.remove(camp.logMesh);camp.logMesh=null;}
         camp.phase='idle';
@@ -725,7 +746,8 @@ function updateVillagerHunger(dt) {
         continue;
       }
       v.nameTag.setStatus('Getting Food');
-      if (moveWorkerTo(v, store.x + 2.25, store.z + .35, dt, 0.7)) {
+      const approach=buildingInteractionPoint(store,v.g.position.x,v.g.position.z);
+      if (moveWorkerTo(v, approach.x, approach.z, dt, 0.7)) {
         if (food >= 1) {
           food -= 1;
           refresh();
@@ -799,7 +821,8 @@ function updateFarmJobs(dt) {
         updateFarmProgressVisual(farm,1);
         continue;
       }
-      if(moveWorkerTo(v,store.x+2.25,store.z+.35,dt)){
+      const approach=buildingInteractionPoint(store,v.g.position.x,v.g.position.z);
+      if(moveWorkerTo(v,approach.x,approach.z,dt)){
         food+=farm.carry;
         farm.carry=0;
         refresh();
@@ -837,7 +860,7 @@ function updateFarmJobs(dt) {
     const tx=farm.x+farm.workTarget.x, tz=farm.z+farm.workTarget.z;
     const dir=new THREE.Vector3(tx-v.g.position.x,0,tz-v.g.position.z);
     if(dir.length()>.22){
-      moveActorToward(v,tx,tz,dt,.22,1.35,null,false);
+      if(!pointBlocked(tx,tz,NPC_RADIUS)) moveActorToward(v,tx,tz,dt,.22,1.35,null,false);
     } else {
       farm.workMoveTimer-=dt;
     }
