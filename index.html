@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 1.7</title>
+  <title>The Last Haven — Prototype 1.8</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 1.7</div>
+      <div class="sub">A living settlement-builder prototype · 1.8</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -214,7 +214,7 @@ function worldToPathCanvas(x,z){
 function recordFootTraffic(v,fromX,fromZ,toX,toZ){
   const d=Math.hypot(toX-fromX,toZ-fromZ);
   // Ignore stationary updates, tiny animation jitter and implausible position jumps.
-  if(d<.012 || d>0.22) return;
+  if(!Number.isFinite(d) || d<.001 || d>0.16) return;
   // Never paint a trail through a solid building footprint.
   if(!segmentClear(fromX,fromZ,toX,toZ)) return;
   const a=worldToPathCanvas(fromX,fromZ);
@@ -452,6 +452,19 @@ building('stockpile',4.5,2.5,true);
 building('granary',4.5,-6.0,true);
 building('lumber',12.0,5.0,true);
 
+// Remove any starting trees whose trunks/canopies overlap a building footprint.
+// Trees are generated before buildings, so the initial layout must be reconciled
+// after all starting structures have registered their collision footprints.
+for(let i=trees.length-1;i>=0;i--){
+  const tree=trees[i];
+  const overlaps=buildingObstacles.some(b=>{
+    const dx=Math.max(Math.abs(tree.x-b.x)-b.hx,0);
+    const dz=Math.max(Math.abs(tree.z-b.z)-b.hz,0);
+    return Math.hypot(dx,dz)<(1.05*tree.group.scale.x+.35);
+  });
+  if(overlaps){scene.remove(tree.group);trees.splice(i,1);}
+}
+
 
 function makeVillagerLabel(group, name) {
   const canvas = document.createElement('canvas');
@@ -559,7 +572,8 @@ function updateBuildingPreview(e) {
   previewValid = Math.abs(point.x)<=17 && Math.abs(point.z)<=17 &&
     wood>=c.wood && stone>=c.stone &&
     !(selected==='lumber' && stockpiles.length===0) &&
-    !occupied.some(o=>Math.hypot(o.x-point.x,o.z-point.z)<o.r+1.35);
+    !occupied.some(o=>Math.hypot(o.x-point.x,o.z-point.z)<o.r+1.35) &&
+    !(selected==='lumber' && trees.some(t=>Math.hypot(t.x-point.x,t.z-point.z)<1.8*t.group.scale.x+1.35));
   updatePreviewMaterial(previewValid);
 }
 
@@ -573,6 +587,7 @@ function placeAtPointer(e) {
   if(wood<c.wood||stone<c.stone){toast('Not enough resources.');return;}
   if(selected==='lumber' && stockpiles.length===0){toast('Build a Stockpile before placing a lumber camp.');return;}
   if(occupied.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+1.35)){toast('That space is occupied.');return;}
+  if(selected==='lumber' && trees.some(t=>Math.hypot(t.x-x,t.z-z)<1.8*t.group.scale.x+1.35)){toast('Choose a clear spot away from trees.');return;}
   const builtType = selected;
   building(builtType,x,z);
   wood-=c.wood; stone-=c.stone;
@@ -860,7 +875,7 @@ function updateFarmJobs(dt) {
     const tx=farm.x+farm.workTarget.x, tz=farm.z+farm.workTarget.z;
     const dir=new THREE.Vector3(tx-v.g.position.x,0,tz-v.g.position.z);
     if(dir.length()>.22){
-      if(!pointBlocked(tx,tz,NPC_RADIUS)) moveActorToward(v,tx,tz,dt,.22,1.35,null,false);
+      if(!pointBlocked(tx,tz,NPC_RADIUS)) moveActorToward(v,tx,tz,dt,.22,1.35,null,true);
     } else {
       farm.workMoveTimer-=dt;
     }
