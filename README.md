@@ -1,13 +1,14 @@
-# The Last Haven — Prototype 1.5
+THE LAST HAVEN — PROTOTYPE 1.6
 
-A lightweight medieval settlement-builder prototype.
+Based on the supplied Prototype 1.5 source.
 
-## Prototype 1.5 changes
-- Reworked dirt paths to record only actual villager movement.
-- Removed timed/global path sampling; stationary villagers do not paint terrain.
-- Narrowed path strokes substantially to prevent broad, fuzzy dirt patches.
-- Repeated journeys darken the same narrow trail instead of spreading dirt across nearby grass.
-- Path marks start clean on a fresh game launch.
+Changes in 1.6:
+- Added solid rectangular collision footprints for buildings (farms remain walkable plots).
+- Added collision-aware NPC movement with corner waypoints to route around buildings.
+- Applied collision-aware movement to idle villagers, lumber workers, food trips, and farmer travel.
+- Prevented footpath strokes from being recorded through building footprints; implausible movement jumps remain ignored.
+- Kept farmers' short crop-row movements from painting paths across the farm plot.
+- Spread the initial buildings farther apart and moved initial villagers outside the Town Hall footprint.
+- Kept existing models, labels, trees, economy, and controls.
 
-## Run
-Open `index.html` in a modern browser with an internet connection. Three.js modules are loaded from jsDelivr.
+Run by opening index.html in a modern browser with an internet connection (Three.js is loaded from jsDelivr).
