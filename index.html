@@ -46,12 +46,12 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A tiny settlement-builder prototype · 1.0</div>
+      <div class="sub">A tiny settlement-builder prototype · 1.1</div>
     </div>
     <div class="panel" id="resources">
-      <span>🌲 <b id="wood">40</b> wood</span>
+      <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
       <span>🪨 <b id="stone">25</b> stone</span>
-      <span>🍞 <b id="food">60</b> food <small id="foodRate">+18/min · −12/min</small></span>
+      <span>🍞 <b id="food">60</b> food <small id="foodCap">/ 100</small> <small id="foodRate">+18/min · −12/min</small></span>
       <span>👥 <b id="pop">8</b> people</span>
     </div>
   </div>
@@ -62,9 +62,10 @@
       <button data-build="farm">Farm · 12 wood</button>
       <button data-build="lumber">Lumber camp · 10 wood</button>
       <button data-build="stockpile">Stockpile · 8 wood</button>
+      <button data-build="granary">Granary · 8 wood</button>
       <button data-build="well">Well · 8 stone</button>
     </div>
-    <div class="panel" id="hint">Villagers visit the stockpile for food; farmers harvest crops and lumber workers gather wood.</div>
+    <div class="panel" id="hint">Villagers eat from Granaries. Stockpiles store wood; Granaries store food. Workers pause when storage is full.</div>
   </div>
 </div>
 <div id="help">WASD: move · Q/E: rotate · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
@@ -140,20 +141,30 @@ const villagers=[];
 const trees=[];
 const lumberCamps=[];
 const stockpiles=[];
+const granaries=[];
 const farms=[];
 let selected='select';
 let wood=40, stone=25, food=60, population=8;
-const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop'),foodRate:document.getElementById('foodRate')};
+const STORAGE_PER_BUILDING=100;
+const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop'),foodRate:document.getElementById('foodRate'),woodCap:document.getElementById('woodCap'),foodCap:document.getElementById('foodCap')};
 const FOOD_PER_HARVEST=3;
 const FOOD_CYCLE_SECONDS=10;
 const FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE=1.5;
 const VILLAGER_EAT_INTERVAL=40;
 const VILLAGER_EAT_DURATION=2.2;
 const VILLAGER_NAMES=['Alden','Mira','Bram','Elara','Tobin','Rowan','Freya','Cedric','Nora','Gareth','Lina','Dorian','Pippa','Edric','Sella','Corin','Maeve','Harlan','Tessa','Oren'];
+function woodCapacity(){return stockpiles.length*STORAGE_PER_BUILDING;}
+function foodCapacity(){return granaries.length*STORAGE_PER_BUILDING;}
+function nearestGranary(x,z){
+  if(!granaries.length) return null;
+  return granaries.reduce((best,g)=>Math.hypot(g.x-x,g.z-z)<Math.hypot(best.x-x,best.z-z)?g:best,granaries[0]);
+}
 function foodProductionPerMinute(){return farms.filter(f=>!!f.worker).length*FOOD_PER_HARVEST*60/FOOD_CYCLE_SECONDS;}
 function foodConsumptionPerMinute(){return population*FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE;}
 function refresh(){
   ui.wood.textContent=wood;ui.stone.textContent=stone;ui.food.textContent=Math.floor(food);ui.pop.textContent=population;
+  if(ui.woodCap) ui.woodCap.textContent=`/ ${woodCapacity()}`;
+  if(ui.foodCap) ui.foodCap.textContent=`/ ${foodCapacity()}`;
   if(ui.foodRate) ui.foodRate.textContent=`+${foodProductionPerMinute().toFixed(0)}/min · −${foodConsumptionPerMinute().toFixed(0)}/min`;
 }
 function toast(msg){const el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),1700);}
@@ -186,6 +197,7 @@ function addBuildingLabel(group, type) {
     farm: 'Farm',
     lumber: 'Lumber Camp',
     stockpile: 'Stockpile',
+    granary: 'Granary',
     well: 'Well'
   };
   const label = names[type] || type;
@@ -258,6 +270,11 @@ function building(type,x,z,initial=false,preview=false){
     box(2.5,1.15,2.2,mats.wood,0,.575,0,g);
     const roof=box(2.9,.2,2.6,mats.roof,0,1.25,0,g); roof.rotation.z=.04;
     box(.65,.8,.08,mats.gold,0,.4,1.14,g);
+  } else if(type==='granary'){
+    box(2.6,1.35,2.3,mats.stone,0,.675,0,g);
+    const roof=box(2.95,.2,2.65,mats.roof,0,1.45,0,g); roof.rotation.z=.035;
+    box(.72,.9,.08,mats.wood,0,.45,1.18,g);
+    box(.45,.42,.08,mats.gold,0,1.0,1.23,g);
   } else if(type==='well'){
     const ring=new THREE.Mesh(new THREE.CylinderGeometry(.7,.8,.7,8),mats.stone);ring.position.y=.35;ring.castShadow=true;g.add(ring);
     box(.12,1.7,.12,mats.wood,-.65,1.15,0,g);box(.12,1.7,.12,mats.wood,.65,1.15,0,g);
@@ -284,6 +301,7 @@ function building(type,x,z,initial=false,preview=false){
   occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
   if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0,logMesh:null});
   if(type==='stockpile') stockpiles.push({x,z,group:g});
+  if(type==='granary') granaries.push({x,z,group:g});
   if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0,phase:'working',carry:0,foodMesh:null});
   return g;
 }
@@ -291,6 +309,8 @@ building('townhall',0,-3,true);
 building('house',-4,1,true);
 building('house',4,1,true);
 building('farm',-5,-5,true);
+building('stockpile',5,4,true);
+building('granary',5,-5,true);
 makePath(0,0,1.3,9);
 
 
@@ -344,7 +364,7 @@ function makeVillager(x,z,index){
 }
 for(let i=0;i<8;i++) makeVillager((Math.random()-.5)*7,(Math.random()-.5)*6+2,i);
 
-const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},stockpile:{wood:8,stone:0},well:{wood:0,stone:8}};
+const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},stockpile:{wood:8,stone:0},granary:{wood:8,stone:0},well:{wood:0,stone:8}};
 document.querySelectorAll('[data-build]').forEach(btn=>btn.addEventListener('click',()=>{
   selected=btn.dataset.build;
   ensureBuildingPreview();
@@ -412,13 +432,13 @@ function placeAtPointer(e) {
   if(selected==='select'){toast('Settlement overview: keep your people supplied and expand carefully.');return;}
   const c=costs[selected];
   if(wood<c.wood||stone<c.stone){toast('Not enough resources.');return;}
-  if(selected==='lumber' && stockpiles.length===0){toast('Build a stockpile before placing a lumber camp.');return;}
+  if(selected==='lumber' && stockpiles.length===0){toast('Build a Stockpile before placing a lumber camp.');return;}
   if(occupied.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+1.1)){toast('That space is occupied.');return;}
   const builtType = selected;
   building(builtType,x,z);
   wood-=c.wood; stone-=c.stone;
   if(builtType==='house'){population+=2;for(let i=0;i<2;i++)makeVillager(x+(Math.random()-.5),z+(Math.random()-.5),population+i);}
-  if(builtType==='farm') food+=10;
+  
   refresh();toast(`${builtType[0].toUpperCase()+builtType.slice(1)} built.`);
   // Ctrl keeps the current building tool active for repeated placement.
   if (!e.ctrlKey) setSelected('select');
@@ -522,6 +542,7 @@ function updateLumberJobs(dt) {
     const v=camp.worker;
     if (!v || v.eatingState !== 'none') continue;
     if (camp.phase==='idle') {
+      if (wood >= woodCapacity()) continue;
       camp.tree=nearestAvailableTree(camp.x,camp.z);
       if (!camp.tree) continue;
       camp.phase='toTree';
@@ -548,11 +569,12 @@ function updateLumberJobs(dt) {
         const carriedLog=new THREE.Mesh(new THREE.CylinderGeometry(.10,.10,.9,6),mats.wood);
         carriedLog.rotation.z=Math.PI/2;carriedLog.position.set(0,1.0,.28);carriedLog.castShadow=true;
         camp.logMesh.add(carriedLog);v.g.add(camp.logMesh);
-        camp.phase='toStockpile';
+        camp.phase='toGranary';
       }
-    } else if (camp.phase==='toStockpile') {
+    } else if (camp.phase==='toGranary') {
       const store=nearestStockpile(camp.x,camp.z);
       if (!store) { camp.phase='idle'; continue; }
+      if (woodCapacity()-wood < camp.carry) continue;
       if (moveWorkerTo(v,store.x+1.5,store.z+1.1,dt)) {
         wood+=camp.carry; camp.carry=0; refresh();
         if(camp.logMesh){v.g.remove(camp.logMesh);camp.logMesh=null;}
@@ -565,7 +587,7 @@ function updateLumberJobs(dt) {
 }
 
 
-// Villagers individually visit a stockpile every 40 seconds and consume one food.
+// Villagers individually visit a Granary every 40 seconds and consume one food.
 function updateVillagerHunger(dt) {
   for (const v of villagers) {
     if (v.eatingState === 'none') {
@@ -578,7 +600,7 @@ function updateVillagerHunger(dt) {
     }
 
     if (v.eatingState === 'seeking') {
-      const store = nearestStockpile(v.g.position.x, v.g.position.z);
+      const store = nearestGranary(v.g.position.x, v.g.position.z);
       if (!store) {
         v.nameTag.setStatus('Hungry');
         continue;
@@ -658,18 +680,18 @@ function updateFarmJobs(dt) {
         farm.worker.job=farm;
         farm.worker.nameTag.setStatus('Farm');
         farm.phase='working';
+        farm.workTarget=null;
+        farm.workMoveTimer=0;
       }
     }
     const v=farm.worker;
     if(!v) { updateFarmProgressVisual(farm,0); continue; }
     if(v.eatingState !== 'none') { updateFarmProgressVisual(farm,0); continue; }
 
-    const workX=farm.x+2.0, workZ=farm.z+1.65;
-    if(farm.phase==='toStockpile'){
-      const store=nearestStockpile(farm.x,farm.z);
-      if(!store) {
-        // Keep the harvested food with the farmer until a stockpile exists.
-        updateFarmProgressVisual(farm,0);
+    if(farm.phase==='toGranary'){
+      const store=nearestGranary(farm.x,farm.z);
+      if(!store || foodCapacity()-food < farm.carry){
+        updateFarmProgressVisual(farm,1);
         continue;
       }
       if(moveWorkerTo(v,store.x+1.5,store.z+1.1,dt)){
@@ -678,42 +700,55 @@ function updateFarmJobs(dt) {
         refresh();
         if(farm.foodMesh){v.g.remove(farm.foodMesh);farm.foodMesh=null;}
         farm.phase='toFarm';
-        toast('A farmer delivered food to the stockpile.');
+        toast('A farmer delivered food to the Granary.');
       }
       updateFarmProgressVisual(farm,0);
       continue;
     }
 
     if(farm.phase==='toFarm'){
-      if(moveWorkerTo(v,workX,workZ,dt)){
+      const returnX=farm.x+(farm.workTarget?.x||0);
+      const returnZ=farm.z+(farm.workTarget?.z||0);
+      if(moveWorkerTo(v,returnX,returnZ,dt)){
         farm.phase='working';
         farm.timer=0;
+        farm.workTarget=null;
       }
       updateFarmProgressVisual(farm,0);
       continue;
     }
 
-    const dir=new THREE.Vector3(workX-v.g.position.x,0,workZ-v.g.position.z);
-    if(dir.length()>.5){
-      const distance=dir.length();
-      dir.normalize();
-      v.g.position.addScaledVector(dir,Math.min(v.speed*1.65*dt,distance));
-      v.g.rotation.y=Math.atan2(dir.x,dir.z);
-      updateFarmProgressVisual(farm,0);
+    // Do not begin another harvest cycle when the Granary is full.
+    if(food >= foodCapacity()){
+      updateFarmProgressVisual(farm,1);
       continue;
     }
 
-    v.g.rotation.y=Math.atan2(farm.x-v.g.position.x,farm.z-v.g.position.z);
+    // Farmers make short walks between random points inside the crop plot.
+    if(!farm.workTarget || !farm.workMoveTimer || farm.workMoveTimer<=0){
+      farm.workTarget={x:(Math.random()-.5)*2.25,z:(Math.random()-.5)*1.55};
+      farm.workMoveTimer=2.0+Math.random()*2.0;
+    }
+    const tx=farm.x+farm.workTarget.x, tz=farm.z+farm.workTarget.z;
+    const dir=new THREE.Vector3(tx-v.g.position.x,0,tz-v.g.position.z);
+    if(dir.length()>.22){
+      const distance=dir.length();
+      dir.normalize();
+      v.g.position.addScaledVector(dir,Math.min(v.speed*1.35*dt,distance));
+      v.g.rotation.y=Math.atan2(dir.x,dir.z);
+    } else {
+      farm.workMoveTimer-=dt;
+    }
+
     farm.timer+=dt;
     const progress=Math.min(1,farm.timer/FOOD_CYCLE_SECONDS);
     updateFarmProgressVisual(farm,progress);
-    if(farm.timer>=FOOD_CYCLE_SECONDS){
+    if(farm.timer>=FOOD_CYCLE_SECONDS && foodCapacity()-food>=FOOD_PER_HARVEST){
       farm.timer-=FOOD_CYCLE_SECONDS;
       farm.carry=FOOD_PER_HARVEST;
       farm.foodMesh=makeCarriedFood(v);
-      farm.phase='toStockpile';
-      updateFarmProgressVisual(farm,0);
-      toast('A farmer harvested food and is carrying it to the stockpile.');
+      farm.phase='toGranary';
+      toast('A farmer harvested food and is carrying it to the Granary.');
     }
   }
 }
