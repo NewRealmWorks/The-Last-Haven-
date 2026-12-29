@@ -1,17 +1,13 @@
-# The Last Haven — Prototype 1.2
+# The Last Haven — Prototype 1.3
 
-A browser-based, low-poly 3D settlement-builder prototype.
+A browser-based low-poly medieval settlement-builder prototype.
 
-## What's new in 1.2
-- Villagers gradually wear visible dirt paths into the grass through repeated movement.
-- Footpaths form automatically around frequently travelled routes; no manual road tool is required.
-- Existing villager movement and work routines are preserved; this lightweight implementation does not add road pathfinding or movement bonuses.
-- Redesigned starting settlement: a loose village cluster around the Town Hall, with homes, farm, storage, well and lumber camp arranged to encourage organic paths.
-
-## Existing systems retained
-- Separate Stockpiles for wood and Granaries for food, each with 100 capacity.
-- Workers pause collection when storage is full.
-- Farmers walk around inside their fields while working.
+## Changes in 1.3
+- More continuous-looking organically formed dirt paths, using denser foot-traffic sampling and overlapping trail segments.
+- Smaller, more transparent building and villager labels; labels remain permanently visible.
+- A smaller starting settlement with six buildings and six villagers, leaving more room for expansion.
+- 24 additional trees arranged in woodland clusters around the settlement outskirts.
+- Existing storage, farming, lumber and worker systems retained.
 
 ## Controls
 - WASD: move camera
@@ -20,7 +16,7 @@ A browser-based, low-poly 3D settlement-builder prototype.
 - Right mouse drag: rotate
 - Mouse wheel: zoom
 - Left click: place selected building
-- Ctrl + click: keep the selected building tool active
+- Ctrl + click: keep selected building tool active
 
 ## Notes
-Paths are visual traces of repeated foot traffic. Villagers do not yet use paths for route planning or receive speed bonuses. This is intentionally a small, low-cost step toward a more organic settlement simulation.
+This is an incremental prototype. The path system remains visual and does not yet affect villager navigation speed.
