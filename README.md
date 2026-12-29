@@ -1,13 +1,13 @@
-# The Last Haven — Prototype 1.3
+# The Last Haven — Prototype 1.4
 
 A browser-based low-poly medieval settlement-builder prototype.
 
-## Changes in 1.3
-- More continuous-looking organically formed dirt paths, using denser foot-traffic sampling and overlapping trail segments.
-- Smaller, more transparent building and villager labels; labels remain permanently visible.
-- A smaller starting settlement with six buildings and six villagers, leaving more room for expansion.
-- 24 additional trees arranged in woodland clusters around the settlement outskirts.
-- Existing storage, farming, lumber and worker systems retained.
+## Changes in 1.4
+- Replaced isolated foot-traffic patches with continuous, softly edged dirt trails painted along actual villager movement. Repeated traffic gradually deepens the trails.
+- Kept path generation visual and lightweight; villager navigation and movement rules are unchanged.
+- Removed the circular farm harvest indicator. Harvest timing and crop maturation remain active internally.
+- Made building labels slightly smaller and adjusted their height/offsets to reduce overlap; labels remain visible.
+- Preserved the existing settlement layout, woodland, resource economy, storage and worker systems.
 
 ## Controls
 - WASD: move camera
@@ -19,4 +19,4 @@ A browser-based low-poly medieval settlement-builder prototype.
 - Ctrl + click: keep selected building tool active
 
 ## Notes
-This is an incremental prototype. The path system remains visual and does not yet affect villager navigation speed.
+This is an incremental visual-polish prototype. Dirt paths record villager travel but do not yet affect navigation speed.

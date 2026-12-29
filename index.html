@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 1.3</div>
+      <div class="sub">A living settlement-builder prototype · 1.4</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -65,7 +65,7 @@
       <button data-build="granary">Granary · 8 wood</button>
       <button data-build="well">Well · 8 stone</button>
     </div>
-    <div class="panel" id="hint">Villagers gradually wear dirt paths as they travel. Stockpiles store wood; Granaries store food.</div>
+    <div class="panel" id="hint">Villagers gradually wear continuous dirt paths as they travel. Stockpiles store wood; Granaries store food.</div>
   </div>
 </div>
 <div id="help">WASD: move · Q/E: rotate · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
@@ -189,34 +189,46 @@ for(let i=0;i<24;i++){
   makeTree(Math.cos(a)*r,Math.sin(a)*r,.72+(i%4)*.13);
 }
 
-// Organic footpaths: repeated villager movement gradually wears dirt into the grass.
-// A lightweight coarse grid keeps the feature inexpensive; no new pathfinding is required.
-const pathCells = new Map();
-const PATH_CELL_SIZE = .48;
-const PATH_VISIT_THRESHOLD = 2;
-let pathSampleTimer = 0;
-function recordFootTraffic(x,z){
-  const gx=Math.round(x/PATH_CELL_SIZE), gz=Math.round(z/PATH_CELL_SIZE);
-  const key=`${gx},${gz}`;
-  let cell=pathCells.get(key);
-  if(!cell){cell={visits:0,mesh:null};pathCells.set(key,cell);}
-  cell.visits++;
-  if(cell.visits>=PATH_VISIT_THRESHOLD && !cell.mesh){
-    const radius=.34+(Math.abs(gx*17+gz*31)%5)*.018;
-    const geometry=new THREE.CircleGeometry(radius,12);
-    const material=new THREE.MeshStandardMaterial({color:0x987b55,roughness:1,transparent:true,opacity:.76,depthWrite:false});
-    const patch=new THREE.Mesh(geometry,material);
-    patch.rotation.x=-Math.PI/2;
-    patch.position.set(gx*PATH_CELL_SIZE,.032,gz*PATH_CELL_SIZE);
-    patch.receiveShadow=true;
-    scene.add(patch);cell.mesh=patch;
+// Organic footpaths: paint continuous, softly edged trails along actual villager movement.
+// A single transparent canvas keeps the system lightweight and avoids pathfinding changes.
+const pathCanvas=document.createElement('canvas');
+pathCanvas.width=pathCanvas.height=1024;
+const pathCtx=pathCanvas.getContext('2d');
+const pathTexture=new THREE.CanvasTexture(pathCanvas);
+pathTexture.colorSpace=THREE.SRGBColorSpace;
+const pathOverlay=new THREE.Mesh(
+  new THREE.PlaneGeometry(60,60),
+  new THREE.MeshBasicMaterial({map:pathTexture,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1})
+);
+pathOverlay.rotation.x=-Math.PI/2;
+pathOverlay.position.y=.026;
+pathOverlay.renderOrder=1;
+scene.add(pathOverlay);
+let pathSampleTimer=0;
+function worldToPathCanvas(x,z){return {x:(x+30)/60*pathCanvas.width,y:(30-z)/60*pathCanvas.height};}
+function recordFootTraffic(v){
+  const p={x:v.g.position.x,z:v.g.position.z};
+  if(v.lastPathPoint){
+    const d=Math.hypot(p.x-v.lastPathPoint.x,p.z-v.lastPathPoint.z);
+    if(d<1.25 && d>.025){
+      const a=worldToPathCanvas(v.lastPathPoint.x,v.lastPathPoint.z);
+      const b=worldToPathCanvas(p.x,p.z);
+      // A faint broad under-stroke creates soft edges; the darker centre builds with traffic.
+      pathCtx.lineCap='round';pathCtx.lineJoin='round';
+      pathCtx.beginPath();pathCtx.moveTo(a.x,a.y);pathCtx.lineTo(b.x,b.y);
+      pathCtx.strokeStyle='rgba(126, 96, 59, 0.055)';pathCtx.lineWidth=19;pathCtx.stroke();
+      pathCtx.beginPath();pathCtx.moveTo(a.x,a.y);pathCtx.lineTo(b.x,b.y);
+      pathCtx.strokeStyle='rgba(139, 108, 68, 0.105)';pathCtx.lineWidth=10;pathCtx.stroke();
+      pathTexture.needsUpdate=true;
+    }
   }
+  v.lastPathPoint=p;
 }
 function sampleFootTraffic(dt){
   pathSampleTimer+=dt;
-  if(pathSampleTimer<.42)return;
+  if(pathSampleTimer<.28)return;
   pathSampleTimer=0;
-  for(const v of villagers) recordFootTraffic(v.g.position.x,v.g.position.z);
+  for(const v of villagers) recordFootTraffic(v);
 }
 
 
@@ -260,8 +272,10 @@ function addBuildingLabel(group, type) {
     depthWrite: false
   });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(3.05, 0.76, 1);
-  sprite.position.set(0, type === 'townhall' ? 4.6 : 2.8, 0);
+  sprite.scale.set(2.72, 0.68, 1);
+  const labelOffsets={farm:[-.35,3.05,.05],house:[.22,3.05,0],granary:[.28,3.15,0],stockpile:[-.28,3.05,0],lumber:[.22,3.05,0],well:[0,3.05,0],townhall:[0,4.65,0]};
+  const labelOffset=labelOffsets[type]||[0,3.05,0];
+  sprite.position.set(labelOffset[0],labelOffset[1],labelOffset[2]);
   sprite.renderOrder = 10;
   group.add(sprite);
 }
@@ -285,12 +299,6 @@ function building(type,x,z,initial=false,preview=false){
     }
     g.userData.crops=crops;
     box(.8,.7,.8,mats.wood,-1.8,.35,-.8,g);
-    if(!preview){
-      const baseRing=new THREE.Mesh(new THREE.RingGeometry(.88,1.02,56),new THREE.MeshBasicMaterial({color:0x26372b,side:THREE.DoubleSide,transparent:true,opacity:.9}));
-      baseRing.rotation.x=-Math.PI/2;baseRing.position.set(0,3.65,0);g.add(baseRing);
-      const progressLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,3.67,0),new THREE.Vector3(0,3.67,.95)]),new THREE.LineBasicMaterial({color:0x9ed66b}));
-      progressLine.name='farmProgress';g.add(progressLine);g.userData.progressLine=progressLine;
-    }
   } else if(type==='lumber'){
     box(2.2,1.1,1.7,mats.wood,0,.55,0,g);
     const roof=box(2.6,.18,2.1,mats.roof,0,1.2,0,g);roof.rotation.z=.08;
@@ -667,17 +675,7 @@ function updateVillagerHunger(dt) {
 }
 
 function updateFarmProgressVisual(farm, progress) {
-  const line=farm.group.userData.progressLine;
-  if(line){
-    const points=[];
-    const segments=Math.max(2,Math.ceil(progress*48));
-    for(let i=0;i<=segments;i++){
-      const a=-Math.PI/2+(Math.PI*2*progress)*(i/segments);
-      points.push(new THREE.Vector3(Math.cos(a)*.95,3.67,Math.sin(a)*.95));
-    }
-    line.geometry.dispose();
-    line.geometry=new THREE.BufferGeometry().setFromPoints(points);
-  }
+  // Harvest timing remains internal; crops subtly mature without a floating ring indicator.
   const crops=farm.group.userData.crops||[];
   const growth=.35+.65*progress;
   for(const crop of crops){
@@ -685,6 +683,7 @@ function updateFarmProgressVisual(farm, progress) {
     crop.material.color.setHex(progress>=.98?0xc5b84f:0x78984a);
   }
 }
+
 function makeCarriedFood(v) {
   const load=new THREE.Group();
   // A small produce basket with visible food, attached to the farmer's back.
