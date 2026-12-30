@@ -1,4 +1,18 @@
-# The Last Haven — Prototype 1.9.2
+# The Last Haven — Prototype 2.1
+
+## Changes in Prototype 2.1
+
+- Stockpiles and Stone Warehouses each add 100 capacity for both Wood and Stone; Granaries remain dedicated to Food.
+- Each Stone Quarry automatically staffs up to two villagers, each with an independent 8-second work timer.
+- Quarry workers visibly carry 2 Stone to a reachable Stone Warehouse. Inventory is credited only on delivery; if a warehouse is missing, unreachable, or full, the worker retains the load and retries safely.
+
+## Changes in Prototype 2.0
+
+- Added a Stone Quarry that produces Stone over time.
+- Added Stone House construction (16 wood and 12 stone); it follows existing House behavior and adds two villagers.
+- Added Stone Warehouse construction (12 wood and 8 stone); each adds 100 stone storage capacity. The settlement has 100 base stone capacity.
+- Added a stone capacity display. The existing starting amount remains 25; quarry production adds stone over time.
+- New buildings use existing placement, collision, route, and worker assignment systems.
 
 ## Changes in Prototype 1.9.2
 

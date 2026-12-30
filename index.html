@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 1.9.2</title>
+  <title>The Last Haven — Prototype 2.1</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,11 +46,11 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 1.9.2</div>
+      <div class="sub">A living settlement-builder prototype · 2.1</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
-      <span>🪨 <b id="stone">25</b> stone</span>
+      <span>🪨 <b id="stone">25</b> stone <small id="stoneCap">/ 100</small></span>
       <span>🍞 <b id="food">60</b> food <small id="foodCap">/ 100</small> <small id="foodRate">+18/min · −12/min</small></span>
       <span>👥 <b id="pop">8</b> people</span>
     </div>
@@ -64,8 +64,11 @@
       <button data-build="stockpile">Stockpile · 8 wood</button>
       <button data-build="granary">Granary · 8 wood</button>
       <button data-build="well">Well · 8 stone</button>
+      <button data-build="quarry">Stone Quarry · 12 wood</button>
+      <button data-build="stoneHouse">Stone House · 16 wood · 12 stone</button>
+      <button data-build="stoneWarehouse">Stone Warehouse · 12 wood · 8 stone</button>
     </div>
-    <div class="panel" id="hint">Villagers gradually wear continuous dirt paths as they travel. Stockpiles store wood; Granaries store food.</div>
+    <div class="panel" id="hint">Villagers gradually wear continuous dirt paths as they travel. Stockpiles and Stone Warehouses store construction materials; Granaries store food.</div>
   </div>
 </div>
 <div id="help">WASD: move · Q/E: rotate · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
@@ -149,23 +152,31 @@ const lumberCamps=[];
 const stockpiles=[];
 const granaries=[];
 const farms=[];
+const quarries=[];
+const stoneWarehouses=[];
 let selected='select';
 let wood=40, stone=25, food=60, population=6;
 const STORAGE_PER_BUILDING=100;
-const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop'),foodRate:document.getElementById('foodRate'),woodCap:document.getElementById('woodCap'),foodCap:document.getElementById('foodCap')};
+const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop'),foodRate:document.getElementById('foodRate'),woodCap:document.getElementById('woodCap'),stoneCap:document.getElementById('stoneCap'),foodCap:document.getElementById('foodCap')};
 const FOOD_PER_HARVEST=3;
 const FOOD_CYCLE_SECONDS=10;
+const STONE_PER_QUARRY_CYCLE=2;
+const STONE_QUARRY_CYCLE_SECONDS=8;
+const STONE_ROUTE_RETRY_SECONDS=3;
+const QUARRY_WORKER_CAPACITY=2;
 const FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE=1.5;
 const VILLAGER_EAT_INTERVAL=40;
 const VILLAGER_EAT_DURATION=2.2;
 const VILLAGER_NAMES=['Alden','Mira','Bram','Elara','Tobin','Rowan','Freya','Cedric','Nora','Gareth','Lina','Dorian','Pippa','Edric','Sella','Corin','Maeve','Harlan','Tessa','Oren'];
-function woodCapacity(){return stockpiles.length*STORAGE_PER_BUILDING;}
+function woodCapacity(){return (stockpiles.length+stoneWarehouses.length)*STORAGE_PER_BUILDING;}
 function foodCapacity(){return granaries.length*STORAGE_PER_BUILDING;}
+function stoneCapacity(){return STORAGE_PER_BUILDING+(stockpiles.length+stoneWarehouses.length)*STORAGE_PER_BUILDING;}
 function foodProductionPerMinute(){return farms.filter(f=>!!f.worker).length*FOOD_PER_HARVEST*60/FOOD_CYCLE_SECONDS;}
 function foodConsumptionPerMinute(){return population*FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE;}
 function refresh(){
   ui.wood.textContent=wood;ui.stone.textContent=stone;ui.food.textContent=Math.floor(food);ui.pop.textContent=population;
   if(ui.woodCap) ui.woodCap.textContent=`/ ${woodCapacity()}`;
+  if(ui.stoneCap) ui.stoneCap.textContent=`/ ${stoneCapacity()}`;
   if(ui.foodCap) ui.foodCap.textContent=`/ ${foodCapacity()}`;
   if(ui.foodRate) ui.foodRate.textContent=`+${foodProductionPerMinute().toFixed(0)}/min · −${foodConsumptionPerMinute().toFixed(0)}/min`;
 }
@@ -253,7 +264,10 @@ function addBuildingLabel(group, type) {
     lumber: 'Lumber Camp',
     stockpile: 'Stockpile',
     granary: 'Granary',
-    well: 'Well'
+    well: 'Well',
+    quarry: 'Stone Quarry',
+    stoneHouse: 'Stone House',
+    stoneWarehouse: 'Stone Warehouse'
   };
   const label = names[type] || type;
   const canvas = document.createElement('canvas');
@@ -286,7 +300,7 @@ function addBuildingLabel(group, type) {
   });
   const sprite = new THREE.Sprite(material);
   sprite.scale.set(2.72, 0.68, 1);
-  const labelOffsets={farm:[-.35,3.05,.05],house:[.22,3.05,0],granary:[.28,3.15,0],stockpile:[-.28,3.05,0],lumber:[.22,3.05,0],well:[0,3.05,0],townhall:[0,4.65,0]};
+  const labelOffsets={farm:[-.35,3.05,.05],house:[.22,3.05,0],granary:[.28,3.15,0],stockpile:[-.28,3.05,0],lumber:[.22,3.05,0],well:[0,3.05,0],townhall:[0,4.65,0],quarry:[0,3.05,0],stoneHouse:[0,3.05,0],stoneWarehouse:[0,3.15,0]};
   const labelOffset=labelOffsets[type]||[0,3.05,0];
   sprite.position.set(labelOffset[0],labelOffset[1],labelOffset[2]);
   sprite.renderOrder = 10;
@@ -295,7 +309,7 @@ function addBuildingLabel(group, type) {
 
 function buildingFootprint(type){
   // Half-extents include roof overhangs and a little clearance for villagers.
-  const footprints={townhall:[2.45,2.05],house:[1.72,1.48],lumber:[1.48,1.25],stockpile:[1.62,1.48],granary:[1.68,1.50],well:[1.05,1.0],farm:null};
+  const footprints={townhall:[2.45,2.05],house:[1.72,1.48],lumber:[1.48,1.25],stockpile:[1.62,1.48],granary:[1.68,1.50],well:[1.05,1.0],quarry:[1.7,1.5],stoneHouse:[1.9,1.65],stoneWarehouse:[1.8,1.6],farm:null};
   return type==='farm' ? null : footprints[type]||[1.5,1.5];
 }
 function pointBlocked(x,z,r=NPC_RADIUS,ignore=null){
@@ -511,6 +525,23 @@ function building(type,x,z,initial=false,preview=false){
     const ring=new THREE.Mesh(new THREE.CylinderGeometry(.7,.8,.7,8),mats.stone);ring.position.y=.35;ring.castShadow=true;g.add(ring);
     box(.12,1.7,.12,mats.wood,-.65,1.15,0,g);box(.12,1.7,.12,mats.wood,.65,1.15,0,g);
     const roof=box(1.7,.15,1.1,mats.roof,0,2,0,g);roof.rotation.z=.12;
+  } else if(type==='quarry'){
+    const rock1=new THREE.Mesh(new THREE.DodecahedronGeometry(.95,0),mats.stone);
+    rock1.position.set(-.45,.62,.05);rock1.scale.set(1,.72,.9);rock1.castShadow=true;rock1.receiveShadow=true;g.add(rock1);
+    const rock2=new THREE.Mesh(new THREE.DodecahedronGeometry(.72,0),mats.stone);
+    rock2.position.set(.65,.48,.22);rock2.scale.set(1,.72,.85);rock2.castShadow=true;rock2.receiveShadow=true;g.add(rock2);
+    box(.12,1.15,.12,mats.wood,-1.25,.575,-.5,g);
+    box(.12,1.15,.12,mats.wood,1.25,.575,-.5,g);
+    box(2.6,.12,.12,mats.wood,0,1.15,-.5,g);
+  } else if(type==='stoneHouse'){
+    box(2.5,1.5,2.0,mats.stone,0,.75,0,g);
+    const roof=new THREE.Mesh(new THREE.ConeGeometry(1.85,1.0,4),mats.roof);
+    roof.position.y=1.95;roof.rotation.y=Math.PI/4;roof.castShadow=true;g.add(roof);
+    box(.52,.9,.08,mats.wood,0,.45,1.04,g);
+  } else if(type==='stoneWarehouse'){
+    box(2.7,1.55,2.4,mats.stone,0,.775,0,g);
+    const roof=box(2.95,.18,2.65,mats.roof,0,1.62,0,g);roof.rotation.z=.025;
+    box(.92,.95,.08,mats.wood,0,.475,1.24,g);
   }
   if (!preview) addBuildingLabel(g, type);
   g.traverse(o=>{
@@ -540,6 +571,8 @@ function building(type,x,z,initial=false,preview=false){
   if(type==='stockpile') stockpiles.push({x,z,group:g});
   if(type==='granary') granaries.push({x,z,group:g});
   if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0,phase:'working',carry:0,foodMesh:null,workTarget:null,workMoveTimer:0,workRouteRevision:buildingLayoutRevision,workRetryTimer:0,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
+  if(type==='quarry') quarries.push({x,z,group:g,workers:[]});
+  if(type==='stoneWarehouse') stoneWarehouses.push({x,z,group:g});
   return g;
 }
 // Starting village: a loose cluster around the Town Hall, with work/storage
@@ -630,7 +663,7 @@ function makeVillager(x,z,index){
 }
 for(let i=0;i<6;i++){const a=i/6*Math.PI*2,radius=i===3?3.6:4.2;makeVillager(-1+Math.cos(a)*radius,-1+Math.sin(a)*radius,i);}
 
-const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},stockpile:{wood:8,stone:0},granary:{wood:8,stone:0},well:{wood:0,stone:8}};
+const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},stockpile:{wood:8,stone:0},granary:{wood:8,stone:0},well:{wood:0,stone:8},quarry:{wood:12,stone:0},stoneHouse:{wood:16,stone:12},stoneWarehouse:{wood:12,stone:8}};
 document.querySelectorAll('[data-build]').forEach(btn=>btn.addEventListener('click',()=>{
   selected=btn.dataset.build;
   ensureBuildingPreview();
@@ -705,7 +738,7 @@ function placeAtPointer(e) {
   const builtType = selected;
   building(builtType,x,z);
   wood-=c.wood; stone-=c.stone;
-  if(builtType==='house'){
+  if(builtType==='house'||builtType==='stoneHouse'){
     const nextPopulation=population+2;
     let spawned=0;
     for(let i=0;i<2;i++){
@@ -715,7 +748,8 @@ function placeAtPointer(e) {
     if(spawned<2) toast('There is not enough clear space for both new villagers.');
   }
   
-  refresh();toast(`${builtType[0].toUpperCase()+builtType.slice(1)} built.`);
+  const buildingName={quarry:'Stone Quarry',stoneHouse:'Stone House',stoneWarehouse:'Stone Warehouse'}[builtType]||`${builtType[0].toUpperCase()+builtType.slice(1)}`;
+  refresh();toast(`${buildingName} built.`);
   // Ctrl keeps the current building tool active for repeated placement.
   if (!e.ctrlKey) setSelected('select');
   else ensureBuildingPreview();
@@ -874,6 +908,129 @@ function updateLumberJobs(dt) {
   }
 }
 
+function updateQuarryJobs(dt) {
+  for(const quarry of quarries){
+    while(quarry.workers.length<QUARRY_WORKER_CAPACITY){
+      const villager=villagers.find(v=>!v.job);
+      if(!villager) break;
+      villager.job=quarry;
+      villager.nameTag.setStatus('Quarry');
+      quarry.workers.push({
+        villager,phase:'toQuarry',timer:0,workApproach:null,
+        workApproachRevision:-1,workRetryTimer:0,cargo:0,stoneLoad:null,
+        storeTarget:null,storeApproach:null,storeApproachRevision:-1,
+        storeRetryTimer:0
+      });
+    }
+    for(const worker of quarry.workers){
+      const v=worker.villager;
+      if(v.eatingState!=='none') continue;
+
+      if(worker.workApproachRevision!==buildingLayoutRevision){
+        worker.workApproach=null;
+        worker.workRetryTimer=0;
+      }
+      if(worker.storeApproachRevision!==buildingLayoutRevision){
+        worker.storeTarget=null;
+        worker.storeApproach=null;
+        worker.storeRetryTimer=0;
+      }
+      if(worker.storeTarget && !stoneWarehouses.includes(worker.storeTarget)){
+        worker.storeTarget=null;
+        worker.storeApproach=null;
+        worker.storeRetryTimer=0;
+      }
+
+      if(worker.phase==='toWarehouse'){
+        if(worker.storeRetryTimer>0){
+          worker.storeRetryTimer=Math.max(0,worker.storeRetryTimer-dt);
+          v.nameTag.setStatus('Awaiting Warehouse');
+          continue;
+        }
+        if(!worker.storeApproach){
+          const destination=nearestReachableBuilding(
+            stoneWarehouses,quarry.x,quarry.z,v.g.position.x,v.g.position.z);
+          worker.storeTarget=destination?destination.building:null;
+          worker.storeApproach=destination?destination.approach:null;
+          worker.storeApproachRevision=buildingLayoutRevision;
+          if(!destination){
+            worker.storeRetryTimer=STONE_ROUTE_RETRY_SECONDS;
+            v.nameTag.setStatus('Awaiting Warehouse');
+            continue;
+          }
+        }
+        if(moveWorkerTo(v,worker.storeApproach.x,worker.storeApproach.z,dt)){
+          if(stoneCapacity()-stone<worker.cargo){
+            v.nameTag.setStatus('Storage Full');
+            continue;
+          }
+          stone+=worker.cargo;
+          worker.cargo=0;
+          if(worker.stoneLoad){v.g.remove(worker.stoneLoad);worker.stoneLoad=null;}
+          refresh();
+          worker.phase='toQuarry';
+          worker.storeTarget=null;
+          worker.storeApproach=null;
+          worker.storeApproachRevision=-1;
+          v.nameTag.setStatus('Quarry');
+        } else if(navigationFailed(v)){
+          worker.storeTarget=null;
+          worker.storeApproach=null;
+          worker.storeApproachRevision=buildingLayoutRevision;
+          worker.storeRetryTimer=STONE_ROUTE_RETRY_SECONDS;
+          v.navigation=null;
+          v.nameTag.setStatus('Blocked');
+        } else {
+          v.nameTag.setStatus('Delivering Stone');
+        }
+        continue;
+      }
+
+      if(worker.workRetryTimer>0){
+        worker.workRetryTimer=Math.max(0,worker.workRetryTimer-dt);
+        v.nameTag.setStatus('Blocked');
+        continue;
+      }
+      if(!worker.workApproach){
+        worker.workApproach=buildingInteractionPoint(quarry,v.g.position.x,v.g.position.z);
+        worker.workApproachRevision=buildingLayoutRevision;
+        if(!worker.workApproach){
+          worker.workRetryTimer=STONE_ROUTE_RETRY_SECONDS;
+          v.nameTag.setStatus('Blocked');
+          continue;
+        }
+      }
+      if(!moveWorkerTo(v,worker.workApproach.x,worker.workApproach.z,dt)){
+        if(navigationFailed(v)){
+          worker.workApproach=null;
+          worker.workApproachRevision=buildingLayoutRevision;
+          worker.workRetryTimer=STONE_ROUTE_RETRY_SECONDS;
+          v.navigation=null;
+          v.nameTag.setStatus('Blocked');
+        }
+        continue;
+      }
+      worker.phase='working';
+      if(stoneCapacity()-stone<STONE_PER_QUARRY_CYCLE){
+        v.nameTag.setStatus('Storage Full');
+        continue;
+      }
+      const facing=Math.atan2(quarry.x-v.g.position.x,quarry.z-v.g.position.z);
+      v.g.rotation.y=facing+Math.sin(worker.timer*8)*.12;
+      worker.timer+=dt;
+      v.nameTag.setStatus('Quarry');
+      if(worker.timer>=STONE_QUARRY_CYCLE_SECONDS){
+        worker.timer-=STONE_QUARRY_CYCLE_SECONDS;
+        worker.cargo=STONE_PER_QUARRY_CYCLE;
+        worker.stoneLoad=makeCarriedStone(v);
+        worker.phase='toWarehouse';
+        worker.storeTarget=null;
+        worker.storeApproach=null;
+        worker.storeApproachRevision=-1;
+      }
+    }
+  }
+}
 
 // Villagers individually visit a Granary every 40 seconds and consume one food.
 function updateVillagerHunger(dt) {
@@ -936,7 +1093,8 @@ function updateVillagerHunger(dt) {
         v.foodTarget = null;
         v.foodApproach = null;
         v.foodApproachRevision = -1;
-        v.nameTag.setStatus(v.job ? (v.job.worker === v && v.job.tree ? 'Lumber' : 'Farm') : 'Idle');
+        const jobType=v.job?.group?.userData?.type;
+        v.nameTag.setStatus(!v.job?'Idle':jobType==='quarry'?'Quarry':v.job.tree?'Lumber':'Farm');
       }
     }
   }
@@ -966,6 +1124,17 @@ function makeCarriedFood(v) {
     fruit.position.set((i-1)*.13,1.24,-.22);
     fruit.castShadow=true;
     load.add(fruit);
+  }
+  v.g.add(load);
+  return load;
+}
+function makeCarriedStone(v) {
+  const load=new THREE.Group();
+  for(const [x,y,z,size] of [[-.12,1.08,-.22,.20],[.12,1.12,-.25,.17]]){
+    const stonePiece=new THREE.Mesh(new THREE.DodecahedronGeometry(size,0),mats.stone);
+    stonePiece.position.set(x,y,z);
+    stonePiece.castShadow=true;
+    load.add(stonePiece);
   }
   v.g.add(load);
   return load;
@@ -1136,6 +1305,7 @@ function animate(){
   moveCameraWithKeys(dt);
   updateFarmJobs(dt);
   updateLumberJobs(dt);
+  updateQuarryJobs(dt);
   updateFoodConsumption(dt);
   commitFootTraffic();
   controls.update();renderer.render(scene,camera);
