@@ -1,4 +1,8 @@
-# The Last Haven — Prototype 1.9.1
+# The Last Haven — Prototype 1.9.2
+
+## Changes in Prototype 1.9.2
+
+- Corrected the dirt-path canvas mapping so trails render at their actual world Z coordinates.
 
 ## Changes in Prototype 1.9.1
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 1.9.1</title>
+  <title>The Last Haven — Prototype 1.9.2</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 1.9.1</div>
+      <div class="sub">A living settlement-builder prototype · 1.9.2</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -208,7 +208,7 @@ pathOverlay.renderOrder=1;
 scene.add(pathOverlay);
 let pathDirty=false;
 function worldToPathCanvas(x,z){
-  return {x:(x+30)/60*pathCanvas.width,y:(30-z)/60*pathCanvas.height};
+  return {x:(x+30)/60*pathCanvas.width,y:(z+30)/60*pathCanvas.height};
 }
 function recordFootTraffic(v,fromX,fromZ,toX,toZ){
   const d=Math.hypot(toX-fromX,toZ-fromZ);
