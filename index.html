@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 1.8</title>
+  <title>The Last Haven — Prototype 1.9.1</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 1.8</div>
+      <div class="sub">A living settlement-builder prototype · 1.9.1</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -139,7 +139,10 @@ const raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
 const occupied=[];
 // Solid building footprints used by NPC movement and footpath validation.
 const buildingObstacles=[];
+let buildingLayoutRevision=0;
 const NPC_RADIUS=.30;
+const FOOD_ROUTE_RETRY_SECONDS=5;
+const FARM_ROUTE_RETRY_SECONDS=3;
 const villagers=[];
 const trees=[];
 const lumberCamps=[];
@@ -158,10 +161,6 @@ const VILLAGER_EAT_DURATION=2.2;
 const VILLAGER_NAMES=['Alden','Mira','Bram','Elara','Tobin','Rowan','Freya','Cedric','Nora','Gareth','Lina','Dorian','Pippa','Edric','Sella','Corin','Maeve','Harlan','Tessa','Oren'];
 function woodCapacity(){return stockpiles.length*STORAGE_PER_BUILDING;}
 function foodCapacity(){return granaries.length*STORAGE_PER_BUILDING;}
-function nearestGranary(x,z){
-  if(!granaries.length) return null;
-  return granaries.reduce((best,g)=>Math.hypot(g.x-x,g.z-z)<Math.hypot(best.x-x,best.z-z)?g:best,granaries[0]);
-}
 function foodProductionPerMinute(){return farms.filter(f=>!!f.worker).length*FOOD_PER_HARVEST*60/FOOD_CYCLE_SECONDS;}
 function foodConsumptionPerMinute(){return population*FOOD_CONSUMPTION_PER_PERSON_PER_MINUTE;}
 function refresh(){
@@ -297,7 +296,7 @@ function addBuildingLabel(group, type) {
 function buildingFootprint(type){
   // Half-extents include roof overhangs and a little clearance for villagers.
   const footprints={townhall:[2.45,2.05],house:[1.72,1.48],lumber:[1.48,1.25],stockpile:[1.62,1.48],granary:[1.68,1.50],well:[1.05,1.0],farm:null};
-  return footprints[type]||[1.5,1.5];
+  return type==='farm' ? null : footprints[type]||[1.5,1.5];
 }
 function pointBlocked(x,z,r=NPC_RADIUS,ignore=null){
   for(const b of buildingObstacles){
@@ -316,37 +315,86 @@ function segmentClear(x1,z1,x2,z2,ignore=null){
   }
   return true;
 }
+function perimeterWaypoints(obstacle){
+  const pad=NPC_RADIUS+.38;
+  const left=obstacle.x-obstacle.hx-pad, right=obstacle.x+obstacle.hx+pad;
+  const top=obstacle.z-obstacle.hz-pad, bottom=obstacle.z+obstacle.hz+pad;
+  return [[left,top],[right,top],[left,bottom],[right,bottom],
+    [obstacle.x,top],[obstacle.x,bottom],[left,obstacle.z],[right,obstacle.z]]
+    .map(([x,z])=>({x,z}));
+}
 function movementWaypoint(x,z,tx,tz,ignore=null){
-  if(segmentClear(x,z,tx,tz,ignore)) return {x:tx,z:tz};
-  let best=null,bestScore=Infinity;
-  let fallback=null,fallbackScore=Infinity;
-  for(const b of buildingObstacles){
-    if(b===ignore) continue;
-    // Search around the full perimeter, not just the four corners.
-    const pad=NPC_RADIUS+.38;
-    const left=b.x-b.hx-pad, right=b.x+b.hx+pad;
-    const top=b.z-b.hz-pad, bottom=b.z+b.hz+pad;
-    const candidates=[[left,top],[right,top],[left,bottom],[right,bottom],
-      [b.x,top],[b.x,bottom],[left,b.z],[right,b.z]];
-    for(const [cx,cz] of candidates){
-      if(pointBlocked(cx,cz,NPC_RADIUS,ignore)) continue;
-      if(!segmentClear(x,z,cx,cz,ignore)) continue;
-      const score=Math.hypot(cx-x,cz-z)+Math.hypot(tx-cx,tz-cz);
-      if(score<fallbackScore){fallbackScore=score;fallback={x:cx,z:cz};}
-      if(!segmentClear(cx,cz,tx,tz,ignore)) continue;
-      if(score<bestScore){bestScore=score;best={x:cx,z:cz};}
+  const start={x,z}, goal={x:tx,z:tz};
+  if(![x,z,tx,tz].every(Number.isFinite) ||
+    pointBlocked(x,z,NPC_RADIUS,ignore) || pointBlocked(tx,tz,NPC_RADIUS,ignore)) return null;
+  if(segmentClear(x,z,tx,tz,ignore)) return [goal];
+
+  const nodes=[start,goal];
+  const addNode=point=>{
+    if(Math.hypot(point.x-start.x,point.z-start.z)<.04 ||
+      Math.hypot(point.x-goal.x,point.z-goal.z)<.04 ||
+      nodes.some(node=>Math.hypot(point.x-node.x,point.z-node.z)<.04)) return;
+    if(!pointBlocked(point.x,point.z,NPC_RADIUS,ignore)) nodes.push(point);
+  };
+  for(const obstacle of buildingObstacles){
+    if(obstacle===ignore) continue;
+    for(const point of perimeterWaypoints(obstacle)) addNode(point);
+  }
+
+  const distances=Array(nodes.length).fill(Infinity);
+  const previous=Array(nodes.length).fill(-1);
+  const visited=Array(nodes.length).fill(false);
+  distances[0]=0;
+  for(let step=0;step<nodes.length;step++){
+    let current=-1;
+    for(let i=0;i<nodes.length;i++){
+      if(!visited[i] && (current<0 || distances[i]<distances[current])) current=i;
+    }
+    if(current<0 || !Number.isFinite(distances[current])) break;
+    if(current===1) break;
+    visited[current]=true;
+    for(let next=0;next<nodes.length;next++){
+      if(next===current || visited[next] ||
+        !segmentClear(nodes[current].x,nodes[current].z,nodes[next].x,nodes[next].z,ignore)) continue;
+      const distance=distances[current]+Math.hypot(
+        nodes[next].x-nodes[current].x,nodes[next].z-nodes[current].z);
+      if(distance<distances[next]){
+        distances[next]=distance;
+        previous[next]=current;
+      }
     }
   }
-  return best||fallback;
+  if(!Number.isFinite(distances[1])) return null;
+
+  const route=[];
+  for(let current=1;current!==0;current=previous[current]){
+    if(current<0 || previous[current]<0) return null;
+    route.push(nodes[current]);
+  }
+  route.reverse();
+  let from=start;
+  for(const point of route){
+    if(pointBlocked(point.x,point.z,NPC_RADIUS,ignore) ||
+      !segmentClear(from.x,from.z,point.x,point.z,ignore)) return null;
+    from=point;
+  }
+  return route;
+}
+function routeLength(start,route){
+  let length=0,from=start;
+  for(const point of route){
+    length+=Math.hypot(point.x-from.x,point.z-from.z);
+    from=point;
+  }
+  return length;
 }
 
-// Interaction positions sit safely outside the building collision footprint.
+// Select an interaction point only when a complete route to it exists.
 function buildingInteractionPoint(buildingRef, actorX, actorZ){
   const obstacle=buildingObstacles.find(b=>b.obj===buildingRef.group) ||
     buildingObstacles.find(b=>Math.abs(b.x-buildingRef.x)<.001 && Math.abs(b.z-buildingRef.z)<.001);
-  if(!obstacle) return {x:buildingRef.x+2.1,z:buildingRef.z};
   const pad=NPC_RADIUS+.48;
-  const candidates=[
+  const candidates=obstacle ? [
     {x:obstacle.x-obstacle.hx-pad,z:obstacle.z},
     {x:obstacle.x+obstacle.hx+pad,z:obstacle.z},
     {x:obstacle.x,z:obstacle.z-obstacle.hz-pad},
@@ -355,27 +403,75 @@ function buildingInteractionPoint(buildingRef, actorX, actorZ){
     {x:obstacle.x+obstacle.hx+pad,z:obstacle.z-obstacle.hz-pad},
     {x:obstacle.x-obstacle.hx-pad,z:obstacle.z+obstacle.hz+pad},
     {x:obstacle.x+obstacle.hx+pad,z:obstacle.z+obstacle.hz+pad}
-  ];
-  candidates.sort((a,b)=>Math.hypot(a.x-actorX,a.z-actorZ)-Math.hypot(b.x-actorX,b.z-actorZ));
-  return candidates.find(pt=>!pointBlocked(pt.x,pt.z,NPC_RADIUS,obstacle)) || candidates[0];
+  ] : [{x:buildingRef.x+2.1,z:buildingRef.z}];
+  const start={x:actorX,z:actorZ};
+  let best=null,bestLength=Infinity;
+  for(const point of candidates){
+    if(pointBlocked(point.x,point.z,NPC_RADIUS)) continue;
+    const route=movementWaypoint(actorX,actorZ,point.x,point.z);
+    if(!route) continue;
+    const length=routeLength(start,route);
+    if(length<bestLength){best=point;bestLength=length;}
+  }
+  return best;
+}
+function nearestReachableBuilding(buildings,originX,originZ,actorX,actorZ){
+  const ordered=buildings.slice().sort((a,b)=>
+    Math.hypot(a.x-originX,a.z-originZ)-Math.hypot(b.x-originX,b.z-originZ));
+  for(const buildingRef of ordered){
+    const approach=buildingInteractionPoint(buildingRef,actorX,actorZ);
+    if(approach) return {building:buildingRef,approach};
+  }
+  return null;
 }
 function moveActorToward(v,x,z,dt,arrive=.55,speedScale=2,ignore=null,paintTrail=true){
   const p=v.g.position;
   const finalDist=Math.hypot(x-p.x,z-p.z);
-  if(finalDist<arrive && !pointBlocked(x,z,NPC_RADIUS,ignore)) return true;
-  const waypoint=movementWaypoint(p.x,p.z,x,z,ignore);
-  if(!waypoint) return false;
+  if(pointBlocked(x,z,NPC_RADIUS,ignore)){
+    v.navigation={targetX:x,targetZ:z,layoutRevision:buildingLayoutRevision,ignore,route:null,failed:true};
+    return false;
+  }
+  if(finalDist<arrive && segmentClear(p.x,p.z,x,z,ignore)) return true;
+
+  let navigation=v.navigation;
+  const targetChanged=!navigation ||
+    Math.abs(navigation.targetX-x)>.001 || Math.abs(navigation.targetZ-z)>.001 ||
+    navigation.ignore!==ignore || navigation.layoutRevision!==buildingLayoutRevision;
+  if(targetChanged){
+    const route=movementWaypoint(p.x,p.z,x,z,ignore);
+    navigation={targetX:x,targetZ:z,layoutRevision:buildingLayoutRevision,ignore,route,failed:!route};
+    v.navigation=navigation;
+  }
+  if(navigation.failed || !navigation.route || !navigation.route.length) return false;
+
+  while(navigation.route.length>1 &&
+    Math.hypot(navigation.route[0].x-p.x,navigation.route[0].z-p.z)<.04){
+    navigation.route.shift();
+  }
+  const waypoint=navigation.route[0];
   const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
-  if(d<.08) return Math.hypot(x-p.x,z-p.z)<arrive;
+  if(d<.04){
+    if(navigation.route.length>1){navigation.route.shift();return false;}
+    return actorReachedPoint(p,x,z,arrive,ignore);
+  }
   const step=Math.min(v.speed*speedScale*dt,d);
   const nx=p.x+dx/d*step,nz=p.z+dz/d*step;
-  if(!pointBlocked(nx,nz,NPC_RADIUS,ignore)&&segmentClear(p.x,p.z,nx,nz,ignore)){
-    const fromX=p.x,fromZ=p.z;
-    p.x=nx;p.z=nz;
-    if(paintTrail) recordFootTraffic(v,fromX,fromZ,nx,nz);
-    v.g.rotation.y=Math.atan2(dx,dz);
+  if(pointBlocked(nx,nz,NPC_RADIUS,ignore)||!segmentClear(p.x,p.z,nx,nz,ignore)){
+    v.navigation={targetX:x,targetZ:z,layoutRevision:buildingLayoutRevision,ignore,route:null,failed:true};
+    return false;
   }
-  return Math.hypot(x-p.x,z-p.z)<arrive;
+  const fromX=p.x,fromZ=p.z;
+  p.x=nx;p.z=nz;
+  if(paintTrail) recordFootTraffic(v,fromX,fromZ,nx,nz);
+  v.g.rotation.y=Math.atan2(dx,dz);
+  return actorReachedPoint(p,x,z,arrive,ignore);
+}
+function navigationFailed(v){
+  return !!(v.navigation && v.navigation.failed);
+}
+function actorReachedPoint(position,x,z,arrive,ignore=null){
+  return Math.hypot(x-position.x,z-position.z)<arrive &&
+    segmentClear(position.x,position.z,x,z,ignore);
 }
 
 function building(type,x,z,initial=false,preview=false){
@@ -436,11 +532,14 @@ function building(type,x,z,initial=false,preview=false){
   if (preview) return g;
   occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
   const footprint=buildingFootprint(type);
-  if(footprint) buildingObstacles.push({x,z,hx:footprint[0],hz:footprint[1],type,obj:g});
-  if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0,logMesh:null});
+  if(footprint){
+    buildingObstacles.push({x,z,hx:footprint[0],hz:footprint[1],type,obj:g});
+    buildingLayoutRevision++;
+  }
+  if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0,logMesh:null,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
   if(type==='stockpile') stockpiles.push({x,z,group:g});
   if(type==='granary') granaries.push({x,z,group:g});
-  if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0,phase:'working',carry:0,foodMesh:null});
+  if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0,phase:'working',carry:0,foodMesh:null,workTarget:null,workMoveTimer:0,workRouteRevision:buildingLayoutRevision,workRetryTimer:0,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
   return g;
 }
 // Starting village: a loose cluster around the Town Hall, with work/storage
@@ -502,8 +601,21 @@ function makeVillagerLabel(group, name) {
   return { setStatus };
 }
 
+function nearbyVillagerSpawn(x,z){
+  if(!pointBlocked(x,z,NPC_RADIUS)) return {x,z};
+  for(let radius=.35;radius<=4.1;radius+=.25){
+    for(let i=0;i<32;i++){
+      const angle=i/32*Math.PI*2;
+      const candidate={x:x+Math.cos(angle)*radius,z:z+Math.sin(angle)*radius};
+      if(!pointBlocked(candidate.x,candidate.z,NPC_RADIUS)) return candidate;
+    }
+  }
+  return null;
+}
 function makeVillager(x,z,index){
-  const g=new THREE.Group();g.position.set(x,0,z);
+  const spawn=nearbyVillagerSpawn(x,z);
+  if(!spawn) return null;
+  const g=new THREE.Group();g.position.set(spawn.x,0,spawn.z);
   const tunic=mat([0x9a6245,0x526f8b,0x9b874c,0x765b82][index%4]);
   const body=new THREE.Mesh(new THREE.CylinderGeometry(.22,.27,.72,6),tunic);body.position.y=.58;body.castShadow=true;g.add(body);
   const head=new THREE.Mesh(new THREE.SphereGeometry(.2,8,6),mat(0xe0b68e));head.position.y=1.08;head.castShadow=true;g.add(head);
@@ -512,9 +624,11 @@ function makeVillager(x,z,index){
   const name = VILLAGER_NAMES[index % VILLAGER_NAMES.length] + (index >= VILLAGER_NAMES.length ? ` ${Math.floor(index / VILLAGER_NAMES.length)+1}` : '');
   const nameTag = makeVillagerLabel(g, name);
   const angle=Math.random()*Math.PI*2, radius=3+Math.random()*5;
-  villagers.push({g,name,nameTag,home:new THREE.Vector3(x,0,z),target:new THREE.Vector3(x+Math.cos(angle)*radius,0,z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6,hungerTimer:Math.random()*VILLAGER_EAT_INTERVAL,eatingState:'none',eatTimer:0,foodTarget:null});
+  const villager={g,name,nameTag,home:new THREE.Vector3(spawn.x,0,spawn.z),target:new THREE.Vector3(spawn.x+Math.cos(angle)*radius,0,spawn.z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6,hungerTimer:Math.random()*VILLAGER_EAT_INTERVAL,eatingState:'none',eatTimer:0,foodTarget:null,foodApproach:null,foodApproachRevision:-1,navigation:null};
+  villagers.push(villager);
+  return villager;
 }
-for(let i=0;i<6;i++){const a=i/6*Math.PI*2;makeVillager(-1+Math.cos(a)*4.2,-1+Math.sin(a)*4.2,i);}
+for(let i=0;i<6;i++){const a=i/6*Math.PI*2,radius=i===3?3.6:4.2;makeVillager(-1+Math.cos(a)*radius,-1+Math.sin(a)*radius,i);}
 
 const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},stockpile:{wood:8,stone:0},granary:{wood:8,stone:0},well:{wood:0,stone:8}};
 document.querySelectorAll('[data-build]').forEach(btn=>btn.addEventListener('click',()=>{
@@ -591,7 +705,15 @@ function placeAtPointer(e) {
   const builtType = selected;
   building(builtType,x,z);
   wood-=c.wood; stone-=c.stone;
-  if(builtType==='house'){population+=2;for(let i=0;i<2;i++)makeVillager(x+2.0+(Math.random()-.5)*.5,z+1.7+(Math.random()-.5)*.5,population+i);}
+  if(builtType==='house'){
+    const nextPopulation=population+2;
+    let spawned=0;
+    for(let i=0;i<2;i++){
+      if(makeVillager(x+2.0+(Math.random()-.5)*.5,z+1.7+(Math.random()-.5)*.5,nextPopulation+i)) spawned++;
+    }
+    population+=spawned;
+    if(spawned<2) toast('There is not enough clear space for both new villagers.');
+  }
   
   refresh();toast(`${builtType[0].toUpperCase()+builtType.slice(1)} built.`);
   // Ctrl keeps the current building tool active for repeated placement.
@@ -665,11 +787,6 @@ renderer.domElement.addEventListener('pointercancel', () => { placementPointer =
 // Lumber work cycle: each lumber camp hires one idle villager.
 // The worker walks to a nearby tree, chops it, then carries the timber
 // back to the nearest stockpile. Wood is added only when delivered.
-function nearestStockpile(x,z) {
-  if (!stockpiles.length) return null;
-  return stockpiles.reduce((best,s) =>
-    Math.hypot(s.x-x,s.z-z) < Math.hypot(best.x-x,best.z-z) ? s : best, stockpiles[0]);
-}
 function nearestAvailableTree(x,z) {
   let best=null, bestD=Infinity;
   for (const tree of trees) {
@@ -699,7 +816,10 @@ function updateLumberJobs(dt) {
     if (camp.phase==='toTree') {
       if (moveWorkerTo(v,camp.tree.x+0.7,camp.tree.z,dt)) {
         camp.phase='chopping'; camp.timer=2.8;
+        v.nameTag.setStatus('Lumber');
         toast('A villager is gathering lumber.');
+      } else if(navigationFailed(v)){
+        v.nameTag.setStatus('Blocked');
       }
     } else if (camp.phase==='chopping') {
       camp.timer-=dt;
@@ -721,16 +841,34 @@ function updateLumberJobs(dt) {
         camp.phase='toGranary';
       }
     } else if (camp.phase==='toGranary') {
-      const store=nearestStockpile(camp.x,camp.z);
-      if (!store) { camp.phase='idle'; continue; }
       if (woodCapacity()-wood < camp.carry) continue;
-      const approach=buildingInteractionPoint(store,v.g.position.x,v.g.position.z);
-      if (moveWorkerTo(v,approach.x,approach.z,dt)) {
+      if(camp.storeRetryTimer>0){
+        camp.storeRetryTimer=Math.max(0,camp.storeRetryTimer-dt);
+        continue;
+      }
+      if(!camp.storeApproach || camp.storeApproachRevision!==buildingLayoutRevision){
+        const destination=nearestReachableBuilding(
+          stockpiles,camp.x,camp.z,v.g.position.x,v.g.position.z);
+        camp.storeTarget=destination?destination.building:null;
+        camp.storeApproach=destination?destination.approach:null;
+        camp.storeApproachRevision=buildingLayoutRevision;
+        if(!destination){
+          camp.storeRetryTimer=FARM_ROUTE_RETRY_SECONDS;
+          v.nameTag.setStatus('Blocked');
+          continue;
+        }
+      }
+      if(moveWorkerTo(v,camp.storeApproach.x,camp.storeApproach.z,dt)){
         wood+=camp.carry; camp.carry=0; refresh();
         if(camp.logMesh){v.g.remove(camp.logMesh);camp.logMesh=null;}
         camp.phase='idle';
         // Return worker to camp area before the next task.
-        camp.tree=null;
+        camp.tree=null; camp.storeTarget=null; camp.storeApproach=null; camp.storeApproachRevision=-1;
+        v.nameTag.setStatus('Lumber');
+      } else if(navigationFailed(v)){
+        camp.storeTarget=null; camp.storeApproach=null; camp.storeApproachRevision=-1;
+        camp.storeRetryTimer=FARM_ROUTE_RETRY_SECONDS;
+        v.nameTag.setStatus('Blocked');
       }
     }
   }
@@ -745,24 +883,33 @@ function updateVillagerHunger(dt) {
       if (v.hungerTimer >= VILLAGER_EAT_INTERVAL) {
         v.eatingState = 'seeking';
         v.foodTarget = null;
+        v.foodApproach = null;
+        v.foodApproachRevision = -1;
         v.nameTag.setStatus('Getting Food');
       }
     }
 
     if (v.eatingState === 'seeking') {
-      const store = nearestGranary(v.g.position.x, v.g.position.z);
-      if (!store) {
+      if(!v.foodApproach || v.foodApproachRevision!==buildingLayoutRevision){
+        const destination=nearestReachableBuilding(
+          granaries,v.g.position.x,v.g.position.z,v.g.position.x,v.g.position.z);
+        v.foodTarget=destination?destination.building:null;
+        v.foodApproach=destination?destination.approach:null;
+        v.foodApproachRevision=buildingLayoutRevision;
+      }
+      if (!v.foodApproach) {
+        v.eatingState='none';
+        v.hungerTimer=VILLAGER_EAT_INTERVAL-FOOD_ROUTE_RETRY_SECONDS;
+        v.foodTarget=null;
         v.nameTag.setStatus('Hungry');
         continue;
       }
-      v.foodTarget = store;
       if (food < 1) {
         v.nameTag.setStatus('Hungry');
         continue;
       }
       v.nameTag.setStatus('Getting Food');
-      const approach=buildingInteractionPoint(store,v.g.position.x,v.g.position.z);
-      if (moveWorkerTo(v, approach.x, approach.z, dt, 0.7)) {
+      if (moveWorkerTo(v,v.foodApproach.x,v.foodApproach.z,dt,0.7)) {
         if (food >= 1) {
           food -= 1;
           refresh();
@@ -773,6 +920,13 @@ function updateVillagerHunger(dt) {
         } else {
           v.nameTag.setStatus('Hungry');
         }
+      } else if(navigationFailed(v)){
+        v.eatingState='none';
+        v.hungerTimer=VILLAGER_EAT_INTERVAL-FOOD_ROUTE_RETRY_SECONDS;
+        v.foodTarget=null;
+        v.foodApproach=null;
+        v.foodApproachRevision=-1;
+        v.nameTag.setStatus('Hungry');
       }
     } else if (v.eatingState === 'eating') {
       v.eatTimer -= dt;
@@ -780,6 +934,8 @@ function updateVillagerHunger(dt) {
         v.eatingState = 'none';
         v.hungerTimer = 0;
         v.foodTarget = null;
+        v.foodApproach = null;
+        v.foodApproachRevision = -1;
         v.nameTag.setStatus(v.job ? (v.job.worker === v && v.job.tree ? 'Lumber' : 'Farm') : 'Idle');
       }
     }
@@ -814,6 +970,13 @@ function makeCarriedFood(v) {
   v.g.add(load);
   return load;
 }
+function randomFarmWorkTarget(farm){
+  for(let attempt=0;attempt<12;attempt++){
+    const point={x:(Math.random()-.5)*2.25,z:(Math.random()-.5)*1.55};
+    if(!pointBlocked(farm.x+point.x,farm.z+point.z,NPC_RADIUS)) return point;
+  }
+  return null;
+}
 function updateFarmJobs(dt) {
   for(const farm of farms){
     if(!farm.worker){
@@ -831,19 +994,40 @@ function updateFarmJobs(dt) {
     if(v.eatingState !== 'none') { updateFarmProgressVisual(farm,0); continue; }
 
     if(farm.phase==='toGranary'){
-      const store=nearestGranary(farm.x,farm.z);
-      if(!store || foodCapacity()-food < farm.carry){
+      if(foodCapacity()-food < farm.carry){
         updateFarmProgressVisual(farm,1);
         continue;
       }
-      const approach=buildingInteractionPoint(store,v.g.position.x,v.g.position.z);
-      if(moveWorkerTo(v,approach.x,approach.z,dt)){
+      if(farm.storeRetryTimer>0){
+        farm.storeRetryTimer=Math.max(0,farm.storeRetryTimer-dt);
+        updateFarmProgressVisual(farm,1);
+        continue;
+      }
+      if(!farm.storeApproach || farm.storeApproachRevision!==buildingLayoutRevision){
+        const destination=nearestReachableBuilding(
+          granaries,farm.x,farm.z,v.g.position.x,v.g.position.z);
+        farm.storeTarget=destination?destination.building:null;
+        farm.storeApproach=destination?destination.approach:null;
+        farm.storeApproachRevision=buildingLayoutRevision;
+        if(!destination){
+          farm.storeRetryTimer=FARM_ROUTE_RETRY_SECONDS;
+          v.nameTag.setStatus('Blocked');
+          updateFarmProgressVisual(farm,1);
+          continue;
+        }
+      }
+      if(moveWorkerTo(v,farm.storeApproach.x,farm.storeApproach.z,dt)){
         food+=farm.carry;
         farm.carry=0;
         refresh();
         if(farm.foodMesh){v.g.remove(farm.foodMesh);farm.foodMesh=null;}
         farm.phase='toFarm';
+        farm.storeTarget=null;farm.storeApproach=null;farm.storeApproachRevision=-1;
         toast('A farmer delivered food to the Granary.');
+      } else if(navigationFailed(v)){
+        farm.storeTarget=null;farm.storeApproach=null;farm.storeApproachRevision=-1;
+        farm.storeRetryTimer=FARM_ROUTE_RETRY_SECONDS;
+        v.nameTag.setStatus('Blocked');
       }
       updateFarmProgressVisual(farm,0);
       continue;
@@ -856,8 +1040,29 @@ function updateFarmJobs(dt) {
         farm.phase='working';
         farm.timer=0;
         farm.workTarget=null;
+        farm.workRetryTimer=0;
+        v.nameTag.setStatus('Farm');
+      } else if(navigationFailed(v)){
+        farm.phase='working';
+        farm.timer=0;
+        farm.workTarget=null;
+        farm.workMoveTimer=0;
+        farm.workRetryTimer=FARM_ROUTE_RETRY_SECONDS;
+        v.nameTag.setStatus('Blocked');
       }
       updateFarmProgressVisual(farm,0);
+      continue;
+    }
+
+    if(farm.workRouteRevision!==buildingLayoutRevision){
+      farm.workRouteRevision=buildingLayoutRevision;
+      farm.workTarget=null;
+      farm.workMoveTimer=0;
+      farm.workRetryTimer=0;
+    }
+    if(farm.workRetryTimer>0){
+      farm.workRetryTimer=Math.max(0,farm.workRetryTimer-dt);
+      updateFarmProgressVisual(farm,Math.min(1,farm.timer/FOOD_CYCLE_SECONDS));
       continue;
     }
 
@@ -867,19 +1072,31 @@ function updateFarmJobs(dt) {
       continue;
     }
 
-    // Farmers make short walks between random points inside the crop plot.
+    // Farmers walk to a valid point in the crop plot before harvest time advances.
     if(!farm.workTarget || !farm.workMoveTimer || farm.workMoveTimer<=0){
-      farm.workTarget={x:(Math.random()-.5)*2.25,z:(Math.random()-.5)*1.55};
+      farm.workTarget=randomFarmWorkTarget(farm);
+      if(!farm.workTarget){
+        farm.workRetryTimer=FARM_ROUTE_RETRY_SECONDS;
+        v.nameTag.setStatus('Blocked');
+        updateFarmProgressVisual(farm,Math.min(1,farm.timer/FOOD_CYCLE_SECONDS));
+        continue;
+      }
       farm.workMoveTimer=2.0+Math.random()*2.0;
     }
     const tx=farm.x+farm.workTarget.x, tz=farm.z+farm.workTarget.z;
-    const dir=new THREE.Vector3(tx-v.g.position.x,0,tz-v.g.position.z);
-    if(dir.length()>.22){
-      if(!pointBlocked(tx,tz,NPC_RADIUS)) moveActorToward(v,tx,tz,dt,.22,1.35,null,true);
-    } else {
-      farm.workMoveTimer-=dt;
+    const atWorkPosition=moveActorToward(v,tx,tz,dt,.22,1.35,null,true);
+    if(!atWorkPosition){
+      if(navigationFailed(v)){
+        farm.workTarget=null;
+        farm.workMoveTimer=0;
+        farm.workRetryTimer=FARM_ROUTE_RETRY_SECONDS;
+        v.nameTag.setStatus('Blocked');
+      }
+      updateFarmProgressVisual(farm,Math.min(1,farm.timer/FOOD_CYCLE_SECONDS));
+      continue;
     }
 
+    farm.workMoveTimer-=dt;
     farm.timer+=dt;
     const progress=Math.min(1,farm.timer/FOOD_CYCLE_SECONDS);
     updateFarmProgressVisual(farm,progress);
