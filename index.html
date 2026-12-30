@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 2.3</title>
+  <title>The Last Haven — Prototype 2.4</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 2.3</div>
+      <div class="sub">A living settlement-builder prototype · 2.4</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -417,6 +417,25 @@ function buildingFootprint(type){
   const footprints={townhall:[2.45,2.05],house:[1.72,1.48],lumber:[1.48,1.25],stockpile:[1.62,1.48],granary:[1.68,1.50],well:[1.05,1.0],quarry:[1.7,1.5],stoneHouse:[1.9,1.65],stoneWarehouse:[1.8,1.6],farm:null};
   return type==='farm' ? null : footprints[type]||[1.5,1.5];
 }
+function treeIntersectsBuildingFootprint(tree,type,x,z,rotationY=0){
+  const footprint=buildingFootprint(type);
+  const rectangles=type==='farm'
+    ? [{minX:-1.6,maxX:1.6,minZ:-1.25,maxZ:1.25},{minX:-2.2,maxX:-1.4,minZ:-1.2,maxZ:-.4}]
+    : footprint
+      ? [{minX:-footprint[0],maxX:footprint[0],minZ:-footprint[1],maxZ:footprint[1]}]
+      : [];
+  const dx=tree.x-x,dz=tree.z-z;
+  const cos=Math.cos(rotationY),sin=Math.sin(rotationY);
+  const localX=dx*cos-dz*sin,localZ=dx*sin+dz*cos;
+  const treeRadius=.9*tree.group.scale.x;
+  for(const rect of rectangles){
+    const nearestX=THREE.MathUtils.clamp(localX,rect.minX,rect.maxX);
+    const nearestZ=THREE.MathUtils.clamp(localZ,rect.minZ,rect.maxZ);
+    const offsetX=localX-nearestX,offsetZ=localZ-nearestZ;
+    if(offsetX*offsetX+offsetZ*offsetZ<=treeRadius*treeRadius) return true;
+  }
+  return false;
+}
 function pointBlocked(x,z,r=NPC_RADIUS,ignore=null){
   for(const b of buildingObstacles){
     if(b===ignore) continue;
@@ -593,8 +612,8 @@ function actorReachedPoint(position,x,z,arrive,ignore=null){
     segmentClear(position.x,position.z,x,z,ignore);
 }
 
-function building(type,x,z,initial=false,preview=false){
-  const g=new THREE.Group(); g.position.set(x,0,z); g.userData.type=type;
+function building(type,x,z,initial=false,preview=false,rotationY=0){
+  const g=new THREE.Group(); g.position.set(x,0,z);g.rotation.y=rotationY;g.userData.type=type;
   if(type==='townhall'){
     box(3.2,2.2,2.8,mats.stone,0,1.1,0,g);
     const roofMat=mat(0x526c57); const roof=new THREE.Mesh(new THREE.ConeGeometry(2.35,1.5,4),roofMat);roof.position.set(0,2.95,0);roof.rotation.y=Math.PI/4;roof.castShadow=true;g.add(roof);
@@ -669,7 +688,11 @@ function building(type,x,z,initial=false,preview=false){
   occupied.push({x,z,r:type==='townhall'?2.4:1.65,obj:g});
   const footprint=buildingFootprint(type);
   if(footprint){
-    buildingObstacles.push({x,z,hx:footprint[0],hz:footprint[1],type,obj:g});
+    const cos=Math.abs(Math.cos(rotationY)),sin=Math.abs(Math.sin(rotationY));
+    buildingObstacles.push({
+      x,z,hx:footprint[0]*cos+footprint[1]*sin,
+      hz:footprint[0]*sin+footprint[1]*cos,type,obj:g
+    });
     buildingLayoutRevision++;
   }
   if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0,logMesh:null,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
@@ -679,6 +702,32 @@ function building(type,x,z,initial=false,preview=false){
   if(type==='quarry') quarries.push({x,z,group:g,workers:[]});
   if(type==='stoneWarehouse') stoneWarehouses.push({x,z,group:g});
   return g;
+}
+function removeTreesIntersectingBuilding(type,x,z,rotationY=0){
+  const removedTrees=new Set();
+  for(let i=trees.length-1;i>=0;i--){
+    const tree=trees[i];
+    if(!treeIntersectsBuildingFootprint(tree,type,x,z,rotationY)) continue;
+    tree.removed=true;
+    scene.remove(tree.group);
+    trees.splice(i,1);
+    removedTrees.add(tree);
+  }
+  if(!removedTrees.size) return 0;
+  for(const camp of lumberCamps){
+    if(!removedTrees.has(camp.tree)) continue;
+    const workerIsWorkingOnTree=camp.phase==='toTree'||camp.phase==='chopping';
+    camp.tree=null;
+    if(workerIsWorkingOnTree){
+      camp.phase='idle';
+      camp.timer=0;
+      if(camp.worker){
+        camp.worker.navigation=null;
+        if(camp.worker.eatingState==='none') camp.worker.nameTag.setStatus('Lumber');
+      }
+    }
+  }
+  return removedTrees.size;
 }
 // Starting village: a loose cluster around the Town Hall, with work/storage
 // buildings offset to leave open space for paths to emerge through daily movement.
@@ -896,8 +945,7 @@ function updateBuildingPreview(e) {
   previewValid = Math.abs(point.x)<=BUILD_LIMIT && Math.abs(point.z)<=BUILD_LIMIT &&
     wood>=c.wood && stone>=c.stone &&
     !(selected==='lumber' && stockpiles.length===0) &&
-    !occupied.some(o=>Math.hypot(o.x-point.x,o.z-point.z)<o.r+1.35) &&
-    !(selected==='lumber' && trees.some(t=>Math.hypot(t.x-point.x,t.z-point.z)<1.8*t.group.scale.x+1.35));
+    !occupied.some(o=>Math.hypot(o.x-point.x,o.z-point.z)<o.r+1.35);
   updatePreviewMaterial(previewValid);
 }
 
@@ -911,9 +959,11 @@ function placeAtPointer(e) {
   if(wood<c.wood||stone<c.stone){toast('Not enough resources.');return;}
   if(selected==='lumber' && stockpiles.length===0){toast('Build a Stockpile before placing a lumber camp.');return;}
   if(occupied.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+1.35)){toast('That space is occupied.');return;}
-  if(selected==='lumber' && trees.some(t=>Math.hypot(t.x-x,t.z-z)<1.8*t.group.scale.x+1.35)){toast('Choose a clear spot away from trees.');return;}
   const builtType = selected;
-  building(builtType,x,z);
+  const rotationY=buildingPreview?.rotation.y||0;
+  const structure=building(builtType,x,z,false,false,rotationY);
+  if(!structure||structure.parent!==scene)return;
+  removeTreesIntersectingBuilding(builtType,x,z,rotationY);
   wood-=c.wood; stone-=c.stone;
   if(builtType==='house'||builtType==='stoneHouse'){
     const nextPopulation=population+2;

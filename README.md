@@ -1,4 +1,11 @@
-# The Last Haven — Prototype 2.3
+# The Last Haven — Prototype 2.4
+
+## Changes in Prototype 2.4
+
+- Buildings may now be placed over trees. A tree is removed only after placement checks pass and the building is successfully created.
+- Tree clearing uses the building footprint and accounts for building yaw; the Farm uses its plot and shed geometry because it intentionally has no villager collision footprint.
+- Removed trees are deleted from the scene and resource list. Lumber workers targeting a cleared tree are safely returned to idle; workers already carrying Wood can finish delivery.
+- Clearing grants no Wood. Construction costs, placement boundaries, building overlap rules, and camera controls are unchanged.
 
 ## Changes in Prototype 2.3
 
