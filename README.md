@@ -1,4 +1,18 @@
-# The Last Haven — Prototype 2.1
+# The Last Haven — Prototype 2.3
+
+## Changes in Prototype 2.3
+
+- Added soft, irregular green ground shading and scattered exposed-soil patches using a single non-repeating canvas texture.
+- Added sparse, clustered grass tufts and small wildflowers using shared geometries and three instanced meshes.
+- Kept all new vegetation decorative and outside existing building clearances. The ground remains flat so building, villager, resource, and footpath coordinates behave as before.
+
+## Changes in Prototype 2.2
+
+- Expanded the terrain and footpath surface from 60×60 to 78×78 world units (+30%).
+- Expanded the buildable boundary from ±17 to ±22 units, keeping the starting village and its layout unchanged.
+- Added 48 trees in four irregular outer woodland clusters and a low-poly outer terrain rim, with clear land around the village for settlement growth.
+- Increased maximum camera zoom-out and bounded camera panning to the expanded map; press **R** to return to the starting village.
+- Extended the existing footpath coordinate mapping across the larger terrain. No fog-of-war or map unlocking was added.
 
 ## Changes in Prototype 2.1
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 2.1</title>
+  <title>The Last Haven — Prototype 2.3</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 2.1</div>
+      <div class="sub">A living settlement-builder prototype · 2.3</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -71,7 +71,7 @@
     <div class="panel" id="hint">Villagers gradually wear continuous dirt paths as they travel. Stockpiles and Stone Warehouses store construction materials; Granaries store food.</div>
   </div>
 </div>
-<div id="help">WASD: move · Q/E: rotate · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
+<div id="help">WASD: move · Q/E: rotate · R: return to village · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
 <div id="toast"></div>
 
 <script type="importmap">
@@ -84,7 +84,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const mount = document.getElementById('game');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9bb6a2);
-scene.fog = new THREE.Fog(0x9bb6a2, 32, 75);
+const MAP_SIZE=78;
+const MAP_HALF_SIZE=MAP_SIZE/2;
+const BUILD_LIMIT=22;
+scene.fog = new THREE.Fog(0x9bb6a2, 48, 125);
 
 const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, .1, 150);
 camera.position.set(17, 20, 22);
@@ -102,7 +105,7 @@ controls.enableDamping = true;
 controls.dampingFactor = .06;
 controls.maxPolarAngle = Math.PI * .46;
 controls.minDistance = 10;
-controls.maxDistance = 42;
+controls.maxDistance = 110;
 // City-builder style mouse controls: left-drag pans, right-drag rotates.
 controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
 controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
@@ -113,7 +116,7 @@ scene.add(new THREE.HemisphereLight(0xe8f3df, 0x59634b, 2.0));
 const sun = new THREE.DirectionalLight(0xffedc5, 2.4);
 sun.position.set(-12, 22, 10); sun.castShadow = true;
 sun.shadow.mapSize.set(2048,2048);
-sun.shadow.camera.left=-28; sun.shadow.camera.right=28; sun.shadow.camera.top=28; sun.shadow.camera.bottom=-28;
+sun.shadow.camera.left=-40; sun.shadow.camera.right=40; sun.shadow.camera.top=40; sun.shadow.camera.bottom=-40;
 scene.add(sun);
 
 const mats = {
@@ -128,7 +131,89 @@ const mats = {
   gold: new THREE.MeshStandardMaterial({color:0xd3b46c, roughness:.8})
 };
 
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(60,60,1,1), mats.grass);
+function createSeededRandom(seed){
+  let state=seed>>>0;
+  return ()=>{
+    state=(state*1664525+1013904223)>>>0;
+    return state/4294967296;
+  };
+}
+const terrainRandom=createSeededRandom(0x2A2303);
+function createTerrainTexture(){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=1024;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#78966b';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  function paintPatch(x,z,radiusX,radiusZ,color,alpha){
+    ctx.save();
+    ctx.translate(x,z);
+    ctx.rotate(terrainRandom()*Math.PI);
+    ctx.scale(radiusX,radiusZ);
+    const points=[];
+    for(let i=0;i<14;i++){
+      const angle=i/14*Math.PI*2;
+      const radius=.78+terrainRandom()*.38;
+      points.push({x:Math.cos(angle)*radius,y:Math.sin(angle)*radius});
+    }
+    ctx.beginPath();
+    for(let i=0;i<points.length;i++){
+      const current=points[i],next=points[(i+1)%points.length];
+      const midX=(current.x+next.x)/2,midY=(current.y+next.y)/2;
+      if(i===0) ctx.moveTo(midX,midY);
+      ctx.quadraticCurveTo(current.x,current.y,midX,midY);
+    }
+    ctx.closePath();
+    const gradient=ctx.createRadialGradient(-.08,-.1,.08,0,0,1.12);
+    gradient.addColorStop(0,`rgba(${color},${alpha})`);
+    gradient.addColorStop(.55,`rgba(${color},${alpha*.56})`);
+    gradient.addColorStop(1,`rgba(${color},0)`);
+    ctx.fillStyle=gradient;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  for(let i=0;i<48;i++){
+    const radius=3+terrainRandom()*8;
+    const color=terrainRandom()<.5?'145,169,112':'77,111,68';
+    const alpha=.09+terrainRandom()*.09;
+    paintPatch(
+      terrainRandom()*canvas.width,terrainRandom()*canvas.height,
+      radius/MAP_SIZE*canvas.width,(radius*(.55+terrainRandom()*.55))/MAP_SIZE*canvas.height,
+      color,alpha
+    );
+  }
+  for(let i=0;i<18;i++){
+    const radius=1.1+terrainRandom()*2.1;
+    paintPatch(
+      terrainRandom()*canvas.width,terrainRandom()*canvas.height,
+      radius/MAP_SIZE*canvas.width,(radius*(.65+terrainRandom()*.55))/MAP_SIZE*canvas.height,
+      '112,86,57',.18+terrainRandom()*.08
+    );
+  }
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  texture.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),4);
+  return texture;
+}
+const terrainTexture=createTerrainTexture();
+mats.grass.map=terrainTexture;
+mats.grass.color.set(0xffffff);
+const grassTuftGeometry=new THREE.BufferGeometry();
+grassTuftGeometry.setAttribute('position',new THREE.Float32BufferAttribute([
+  -.23,0,0, -.03,.58,0, .23,0,0,
+  -.18,0,-.12, .035,.47,.025, .16,0,.15,
+  -.16,0,.14, -.02,.52,-.09, .18,0,-.08
+],3));
+grassTuftGeometry.computeVertexNormals();
+const grassTuftMaterial=new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide});
+const flowerStemGeometry=new THREE.CylinderGeometry(.012,.02,.23,3);
+const flowerBloomGeometry=new THREE.IcosahedronGeometry(.085,0);
+const flowerStemMaterial=new THREE.MeshBasicMaterial({color:0x718b55});
+const flowerBloomMaterial=new THREE.MeshBasicMaterial({color:0xffffff});
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_SIZE,MAP_SIZE,1,1), mats.grass);
 ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; ground.name='ground'; scene.add(ground);
 
 // Gentle low-poly mounds around the edge
@@ -136,6 +221,11 @@ for(let i=0;i<22;i++){
   const a=i/22*Math.PI*2, r=22+(i%3)*2;
   const mound=new THREE.Mesh(new THREE.DodecahedronGeometry(3+(i%4)*.5,0), new THREE.MeshStandardMaterial({color:[0x718b68,0x82966c,0x6b8061][i%3]}));
   mound.position.set(Math.cos(a)*r,-1.1,Math.sin(a)*r); mound.scale.y=.35; mound.receiveShadow=true; scene.add(mound);
+}
+for(let i=0;i<12;i++){
+  const a=i/12*Math.PI*2+.18,r=33+(i%3)*1.5;
+  const mound=new THREE.Mesh(new THREE.DodecahedronGeometry(2.6+(i%3)*.35,0),new THREE.MeshStandardMaterial({color:[0x718b68,0x82966c,0x6b8061][i%3]}));
+  mound.position.set(Math.cos(a)*r,-1.1,Math.sin(a)*r);mound.scale.y=.35;mound.receiveShadow=true;scene.add(mound);
 }
 
 const raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
@@ -201,6 +291,21 @@ for(let i=0;i<24;i++){
   const a=i*2.399+0.7, r=15+(i%5)*1.05;
   makeTree(Math.cos(a)*r,Math.sin(a)*r,.72+(i%4)*.13);
 }
+const outerWoodlands=[
+  {x:28,z:7,phase:.2},{x:-28,z:8,phase:1.4},
+  {x:9,z:-28,phase:2.7},{x:-9,z:28,phase:4.1}
+];
+for(const woodland of outerWoodlands){
+  for(let i=0;i<12;i++){
+    const angle=i*2.399+woodland.phase;
+    const radius=2.6+(i%4)*.9+((i*7)%3)*.22;
+    makeTree(
+      woodland.x+Math.cos(angle)*radius,
+      woodland.z+Math.sin(angle)*radius,
+      .72+(i%4)*.12
+    );
+  }
+}
 
 // Organic footpaths: mark only real distance travelled by villagers.
 // Narrow strokes prevent the broad, fuzzy patches seen in Prototype 1.4.
@@ -210,7 +315,7 @@ const pathCtx=pathCanvas.getContext('2d');
 const pathTexture=new THREE.CanvasTexture(pathCanvas);
 pathTexture.colorSpace=THREE.SRGBColorSpace;
 const pathOverlay=new THREE.Mesh(
-  new THREE.PlaneGeometry(60,60),
+  new THREE.PlaneGeometry(MAP_SIZE,MAP_SIZE),
   new THREE.MeshBasicMaterial({map:pathTexture,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1})
 );
 pathOverlay.rotation.x=-Math.PI/2;
@@ -219,7 +324,7 @@ pathOverlay.renderOrder=1;
 scene.add(pathOverlay);
 let pathDirty=false;
 function worldToPathCanvas(x,z){
-  return {x:(x+30)/60*pathCanvas.width,y:(z+30)/60*pathCanvas.height};
+  return {x:(x+MAP_HALF_SIZE)/MAP_SIZE*pathCanvas.width,y:(z+MAP_HALF_SIZE)/MAP_SIZE*pathCanvas.height};
 }
 function recordFootTraffic(v,fromX,fromZ,toX,toZ){
   const d=Math.hypot(toX-fromX,toZ-fromZ);
@@ -597,6 +702,78 @@ for(let i=trees.length-1;i>=0;i--){
   if(overlaps){scene.remove(tree.group);trees.splice(i,1);}
 }
 
+function createGroundVegetation(){
+  const grassSamples=[],flowerSamples=[];
+  const clearOfBuildings=(x,z)=>!occupied.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+2.1);
+  for(let cluster=0,attempt=0;cluster<48&&attempt<144;attempt++){
+    const centerX=(terrainRandom()*2-1)*(MAP_HALF_SIZE-5);
+    const centerZ=(terrainRandom()*2-1)*(MAP_HALF_SIZE-5);
+    if(Math.hypot(centerX,centerZ)<7||!clearOfBuildings(centerX,centerZ)) continue;
+
+    let nearWoodland=false;
+    for(const tree of trees){
+      if(Math.hypot(centerX-tree.x,centerZ-tree.z)<7){nearWoodland=true;break;}
+    }
+    const spread=nearWoodland?2.1+terrainRandom()*2.1:2.4+terrainRandom()*2.8;
+    const count=nearWoodland?18+Math.floor(terrainRandom()*11):11+Math.floor(terrainRandom()*10);
+    for(let i=0;i<count;i++){
+      const angle=terrainRandom()*Math.PI*2;
+      const radius=Math.sqrt(terrainRandom())*spread;
+      const x=centerX+Math.cos(angle)*radius;
+      const z=centerZ+Math.sin(angle)*radius;
+      if(Math.hypot(x,z)<6.5||!clearOfBuildings(x,z)) continue;
+      const sample={
+        x,z,rotation:terrainRandom()*Math.PI*2,
+        scale:.82+terrainRandom()*.68,
+        color:Math.floor(terrainRandom()*4)
+      };
+      grassSamples.push(sample);
+      if(terrainRandom()<(nearWoodland ? .12 : .07)){
+        flowerSamples.push({...sample,scale:.8+terrainRandom()*.55,color:Math.floor(terrainRandom()*4)});
+      }
+    }
+    cluster++;
+  }
+
+  function createInstances(geometry,material,samples,yOffset,scaleFactor=1){
+    const mesh=new THREE.InstancedMesh(geometry,material,samples.length);
+    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    const position=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3();
+    const up=new THREE.Vector3(0,1,0);
+    const matrix=new THREE.Matrix4();
+    for(let i=0;i<samples.length;i++){
+      const sample=samples[i];
+      position.set(sample.x,yOffset,sample.z);
+      rotation.setFromAxisAngle(up,sample.rotation);
+      scale.set(sample.scale, sample.scale*scaleFactor, sample.scale);
+      matrix.compose(position,rotation,scale);
+      mesh.setMatrixAt(i,matrix);
+    }
+    mesh.castShadow=false;
+    mesh.receiveShadow=false;
+    mesh.computeBoundingSphere();
+    return mesh;
+  }
+
+  const grassInstances=createInstances(grassTuftGeometry,grassTuftMaterial,grassSamples,.012);
+  const grassColors=[0x718b59,0x849c65,0x678353,0x92a76e].map(color=>new THREE.Color(color));
+  for(let i=0;i<grassSamples.length;i++){
+    grassInstances.setColorAt(i,grassColors[grassSamples[i].color]);
+  }
+  if(grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate=true;
+  scene.add(grassInstances);
+
+  const stemInstances=createInstances(flowerStemGeometry,flowerStemMaterial,flowerSamples,.09,1.05);
+  const bloomInstances=createInstances(flowerBloomGeometry,flowerBloomMaterial,flowerSamples,.22,.9);
+  const flowerColors=[0xe4d28c,0xf0e8cf,0xc5b8cf,0xd3a978].map(color=>new THREE.Color(color));
+  for(let i=0;i<flowerSamples.length;i++){
+    bloomInstances.setColorAt(i,flowerColors[flowerSamples[i].color]);
+  }
+  if(bloomInstances.instanceColor) bloomInstances.instanceColor.needsUpdate=true;
+  scene.add(stemInstances,bloomInstances);
+  return {grassCount:grassSamples.length,flowerCount:flowerSamples.length};
+}
+const groundVegetation=createGroundVegetation();
 
 function makeVillagerLabel(group, name) {
   const canvas = document.createElement('canvas');
@@ -716,7 +893,7 @@ function updateBuildingPreview(e) {
   if (!point || !buildingPreview) return;
   buildingPreview.position.set(point.x,0,point.z);
   const c=costs[selected];
-  previewValid = Math.abs(point.x)<=17 && Math.abs(point.z)<=17 &&
+  previewValid = Math.abs(point.x)<=BUILD_LIMIT && Math.abs(point.z)<=BUILD_LIMIT &&
     wood>=c.wood && stone>=c.stone &&
     !(selected==='lumber' && stockpiles.length===0) &&
     !occupied.some(o=>Math.hypot(o.x-point.x,o.z-point.z)<o.r+1.35) &&
@@ -728,7 +905,7 @@ function placeAtPointer(e) {
   const point=getBuildPoint(e);
   if(!point)return;
   const {x,z}=point;
-  if(Math.abs(x)>17||Math.abs(z)>17){toast('Build closer to the settlement for now.');return;}
+  if(Math.abs(x)>BUILD_LIMIT||Math.abs(z)>BUILD_LIMIT){toast('Build within the expanded settlement area.');return;}
   if(selected==='select'){toast('Settlement overview: keep your people supplied and expand carefully.');return;}
   const c=costs[selected];
   if(wood<c.wood||stone<c.stone){toast('Not enough resources.');return;}
@@ -758,7 +935,8 @@ function placeAtPointer(e) {
 // WASD camera movement. Move both the camera and its orbit target so the
 // viewing angle is preserved while travelling across the map.
 const keys = new Set();
-const keyAliases = { w: 'w', a: 'a', s: 's', d: 'd', q: 'q', e: 'e' };
+const keyAliases = { w: 'w', a: 'a', s: 's', d: 'd', q: 'q', e: 'e', r: 'r' };
+const HOME_CAMERA_OFFSET=new THREE.Vector3(17,20,22);
 addEventListener('keydown', e => {
   const key = e.key.toLowerCase();
   if (keyAliases[key] && !e.repeat && !e.target.matches('input, textarea, select')) {
@@ -770,6 +948,12 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 
 function moveCameraWithKeys(dt) {
+  if(keys.has('r')){
+    controls.target.set(-1,0,-1);
+    camera.position.copy(controls.target).add(HOME_CAMERA_OFFSET);
+    controls.update();
+    keys.delete('r');
+  }
   if (!keys.size) return;
   const rotation = (keys.has('q') ? 1 : 0) - (keys.has('e') ? 1 : 0);
   if (rotation) {
@@ -791,6 +975,18 @@ function moveCameraWithKeys(dt) {
   movement.normalize().multiplyScalar(12 * dt);
   camera.position.add(movement);
   controls.target.add(movement);
+}
+function constrainCameraTarget(){
+  const limit=MAP_HALF_SIZE-8;
+  const x=THREE.MathUtils.clamp(controls.target.x,-limit,limit);
+  const z=THREE.MathUtils.clamp(controls.target.z,-limit,limit);
+  const shiftX=x-controls.target.x,shiftZ=z-controls.target.z;
+  if(shiftX||shiftZ){
+    camera.position.x+=shiftX;
+    camera.position.z+=shiftZ;
+    controls.target.x=x;
+    controls.target.z=z;
+  }
 }
 
 // Distinguish a click (place/select) from a left-button drag (camera pan).
@@ -1308,7 +1504,7 @@ function animate(){
   updateQuarryJobs(dt);
   updateFoodConsumption(dt);
   commitFootTraffic();
-  controls.update();renderer.render(scene,camera);
+  controls.update();constrainCameraTarget();renderer.render(scene,camera);
 }
 animate();
 
