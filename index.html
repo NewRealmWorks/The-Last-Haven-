@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 2.6</title>
+  <title>The Last Haven — Prototype 2.7</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -51,7 +51,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 2.6</div>
+      <div class="sub">A living settlement-builder prototype · 2.7</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -99,6 +99,7 @@ scene.background = new THREE.Color(0x9bb6a2);
 const MAP_SIZE=78;
 const MAP_HALF_SIZE=MAP_SIZE/2;
 const BUILD_LIMIT=22;
+const WILDLIFE_MAP_MARGIN=2.5;
 scene.fog = new THREE.Fog(0x9bb6a2, 48, 125);
 
 const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, .1, 150);
@@ -311,7 +312,15 @@ function makeTree(x,z,scale=1){
   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.16,.23,1.2,5),mats.wood); trunk.position.y=.6; trunk.castShadow=true; g.add(trunk);
   cone(.9,2.0,mats.leaf,0,2,0,g,6); cone(.65,1.5,mats.leaf2,0,2.8,0,g,6);
   scene.add(g);
-  trees.push({x,z,group:g,remaining:3});
+  trees.push({x,z,group:g,remaining:3,reservedBy:null,removed:false});
+}
+function removeHarvestedTree(tree){
+  if(!tree||tree.removed) return;
+  tree.removed=true;
+  tree.reservedBy=null;
+  scene.remove(tree.group);
+  const treeIndex=trees.indexOf(tree);
+  if(treeIndex>=0) trees.splice(treeIndex,1);
 }
 for(let i=0;i<45;i++){
   const a=i*2.399, r=13+(i%7)*1.15;
@@ -336,6 +345,56 @@ for(const woodland of outerWoodlands){
       .72+(i%4)*.12
     );
   }
+}
+const forestRandom=createSeededRandom(0x27F0E57);
+const FOREST_EDGE_CLEARANCE=11.5;
+function clearForestTreeLocation(x,z,minSpacing=2.8){
+  if(Math.abs(x)>MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN||Math.abs(z)>MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN) return false;
+  if(Math.abs(x)<=BUILD_LIMIT+1&&Math.abs(z)<=BUILD_LIMIT+1) return false;
+  for(const woodland of outerWoodlands){
+    if(Math.hypot(x-woodland.x,z-woodland.z)<FOREST_EDGE_CLEARANCE) return false;
+  }
+  for(const tree of trees){
+    if(Math.hypot(x-tree.x,z-tree.z)<minSpacing) return false;
+  }
+  return true;
+}
+for(const woodland of outerWoodlands){
+  let added=0;
+  for(let attempt=0;attempt<500&&added<14;attempt++){
+    const angle=forestRandom()*Math.PI*2;
+    const radius=12.5+forestRandom()*7;
+    const x=woodland.x+Math.cos(angle)*radius;
+    const z=woodland.z+Math.sin(angle)*radius;
+    if(!clearForestTreeLocation(x,z)) continue;
+    makeTree(x,z,.76+forestRandom()*.3);
+    added++;
+  }
+}
+const wildernessClusters=[
+  {x:31,z:31},{x:-31,z:31},{x:31,z:-31},{x:-31,z:-31}
+];
+for(const cluster of wildernessClusters){
+  let added=0;
+  for(let attempt=0;attempt<240&&added<8;attempt++){
+    const angle=forestRandom()*Math.PI*2;
+    const radius=1.5+forestRandom()*5.5;
+    const x=cluster.x+Math.cos(angle)*radius;
+    const z=cluster.z+Math.sin(angle)*radius;
+    if(!clearForestTreeLocation(x,z,2.6)) continue;
+    makeTree(x,z,.78+forestRandom()*.34);
+    added++;
+  }
+}
+let scatteredTrees=0;
+for(let attempt=0;attempt<900&&scatteredTrees<22;attempt++){
+  const angle=forestRandom()*Math.PI*2;
+  const radius=23+forestRandom()*12;
+  const x=Math.cos(angle)*radius;
+  const z=Math.sin(angle)*radius;
+  if(!clearForestTreeLocation(x,z,3.2)) continue;
+  makeTree(x,z,.72+forestRandom()*.34);
+  scatteredTrees++;
 }
 
 // Organic footpaths: mark only real distance travelled by villagers.
@@ -751,6 +810,7 @@ function removeTreesIntersectingBuilding(type,x,z,rotationY=0){
     const tree=trees[i];
     if(!treeIntersectsBuildingFootprint(tree,type,x,z,rotationY)) continue;
     tree.removed=true;
+    tree.reservedBy=null;
     scene.remove(tree.group);
     trees.splice(i,1);
     removedTrees.add(tree);
@@ -931,25 +991,31 @@ function makeVillager(x,z,index){
 }
 for(let i=0;i<6;i++){const a=i/6*Math.PI*2,radius=i===3?3.6:4.2;makeVillager(-1+Math.cos(a)*radius,-1+Math.sin(a)*radius,i);}
 
-const WILDLIFE_ZONE_CONFIG=[
-  {x:28,z:7,capacity:3},
-  {x:-28,z:8,capacity:3},
-  {x:9,z:-28,capacity:3},
-  {x:-9,z:28,capacity:3}
-];
-const wildlifeZones=WILDLIFE_ZONE_CONFIG.map(zone=>({...zone,count:0,recoveryTimer:0}));
+const MAX_DEER_PER_ZONE=6;
+const PROTECTED_DEER_PER_ZONE=2;
+const WILDLIFE_RECOVERY_SECONDS=45;
+const WILDLIFE_SPAWN_RETRY_SECONDS=5;
+const WILDLIFE_ZONE_CONFIG=outerWoodlands.map(({x,z})=>({x,z,capacity:MAX_DEER_PER_ZONE}));
+const wildlifeZones=WILDLIFE_ZONE_CONFIG.map(zone=>({
+  ...zone,count:0,reservedTargets:0,recoveryTimer:0,recoveryActive:false
+}));
 const HUNTER_WORKER_CAPACITY=2;
 const HUNTER_MEAT_PER_HUNT=4;
 const HUNTER_SEARCH_RETRY_SECONDS=5;
 const HUNTER_HUNT_SECONDS=2.2;
 const HUNTER_HARVEST_SECONDS=3;
 const HUNTER_ROUTE_RETRY_SECONDS=4;
+const HUNTER_MAX_SEARCH_DISTANCE=MAP_SIZE;
 
 function clearOfWildlifeSpawn(x,z){
   if(Math.abs(x)>BUILD_LIMIT+12||Math.abs(z)>BUILD_LIMIT+12||Math.hypot(x,z)<10) return false;
+  if(Math.abs(x)>MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN||Math.abs(z)>MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN) return false;
   if(pointBlocked(x,z,.48)) return false;
   for(const tree of trees){
-    if(Math.hypot(tree.x-x,tree.z-z)<1.3) return false;
+    if(!tree.removed&&Math.hypot(tree.x-x,tree.z-z)<1.3) return false;
+  }
+  for(const animal of deer){
+    if(animal.state!=='harvested'&&Math.hypot(animal.g.position.x-x,animal.g.position.z-z)<1.8) return false;
   }
   return true;
 }
@@ -958,29 +1024,42 @@ function makeDeer(zone,x,z){
   const g=new THREE.Group();
   g.position.set(x,0,z);
   g.rotation.y=Math.random()*Math.PI*2;
-  const body=new THREE.Mesh(new THREE.SphereGeometry(.48,8,6),mats.deer);
-  body.position.set(0,.58,0);body.scale.set(.72,1.05,1.55);body.castShadow=true;body.receiveShadow=true;g.add(body);
-  const chest=new THREE.Mesh(new THREE.SphereGeometry(.28,8,6),mats.deer);
-  chest.position.set(0,.68,.42);chest.castShadow=true;g.add(chest);
-  const head=new THREE.Mesh(new THREE.SphereGeometry(.20,8,6),mats.deer);
-  head.position.set(0,.82,.68);head.scale.set(.82,1,.78);head.castShadow=true;g.add(head);
-  const snout=new THREE.Mesh(new THREE.BoxGeometry(.18,.10,.18),mats.deerDark);
-  snout.position.set(0,.70,.86);snout.castShadow=true;g.add(snout);
+  const body=new THREE.Mesh(new THREE.SphereGeometry(.39,8,6),mats.deer);
+  body.position.set(0,.68,0);body.scale.set(.72,1.1,1.55);body.castShadow=true;body.receiveShadow=true;g.add(body);
+  const chest=new THREE.Mesh(new THREE.SphereGeometry(.25,8,6),mats.deer);
+  chest.position.set(0,.72,.42);chest.scale.set(.9,1.2,1);chest.castShadow=true;g.add(chest);
+  const neck=new THREE.Mesh(new THREE.CylinderGeometry(.12,.20,.55,6),mats.deer);
+  neck.position.set(0,.91,.58);neck.rotation.x=-.42;neck.castShadow=true;g.add(neck);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.18,8,6),mats.deer);
+  head.position.set(0,1.12,.77);head.scale.set(.8,.85,1.25);head.castShadow=true;g.add(head);
+  const snout=new THREE.Mesh(new THREE.ConeGeometry(.11,.23,6),mats.deerDark);
+  snout.position.set(0,1.07,.98);snout.rotation.x=Math.PI/2;snout.castShadow=true;g.add(snout);
   for(const side of [-1,1]){
     const ear=new THREE.Mesh(new THREE.ConeGeometry(.09,.24,4),mats.deerDark);
-    ear.position.set(side*.15,.98,.66);ear.rotation.z=side*.55;ear.castShadow=true;g.add(ear);
+    ear.position.set(side*.14,1.19,.71);ear.rotation.z=side*.55;ear.castShadow=true;g.add(ear);
+    const antlerBase=new THREE.Mesh(new THREE.CylinderGeometry(.025,.04,.24,5),mats.deerDark);
+    antlerBase.position.set(side*.11,1.30,.72);antlerBase.rotation.z=side*.3;antlerBase.castShadow=true;g.add(antlerBase);
+    const antlerMain=new THREE.Mesh(new THREE.CylinderGeometry(.018,.03,.34,5),mats.deerDark);
+    antlerMain.position.set(side*.19,1.53,.72);antlerMain.rotation.z=side*.24;antlerMain.castShadow=true;g.add(antlerMain);
+    for(const branch of [-1,1]){
+      const tine=new THREE.Mesh(new THREE.CylinderGeometry(.012,.022,.20,4),mats.deerDark);
+      tine.position.set(side*(.20+branch*.07),1.66,.72);tine.rotation.z=side*(branch<0?-.45:.50);tine.castShadow=true;g.add(tine);
+    }
   }
   for(const xOffset of [-.16,.16]){
     for(const zOffset of [-.30,.30]){
-      const leg=new THREE.Mesh(new THREE.CylinderGeometry(.055,.045,.48,5),mats.deerDark);
-      leg.position.set(xOffset,.24,zOffset);leg.castShadow=true;g.add(leg);
+      const leg=new THREE.Mesh(new THREE.CylinderGeometry(.042,.035,.46,5),mats.deerDark);
+      leg.position.set(xOffset,.27,zOffset);leg.castShadow=true;g.add(leg);
     }
   }
   scene.add(g);
+  const protectedDeerCount=deer.filter(animal=>
+    animal.zone===zone&&animal.isProtected&&animal.state!=='fallen'&&animal.state!=='harvested').length;
   const deerRef={
     g,zone,state:'living',target:new THREE.Vector3(x,0,z),
     navigation:null,speed:.42+Math.random()*0.18,
-    decisionTimer:Math.random()*2,claimedBy:null
+    decisionTimer:Math.random()*2,grazeTimer:0,claimedBy:null,targetReserved:false,
+    isProtected:protectedDeerCount<PROTECTED_DEER_PER_ZONE
   };
   deer.push(deerRef);
   zone.count++;
@@ -988,6 +1067,7 @@ function makeDeer(zone,x,z){
 }
 
 function spawnDeerInZone(zone){
+  if(zone.count>=zone.capacity) return false;
   for(let attempt=0;attempt<40;attempt++){
     const angle=Math.random()*Math.PI*2;
     const radius=3+Math.random()*7;
@@ -1006,46 +1086,90 @@ for(const zone of wildlifeZones){
 
 function makeHunterEquipment(v){
   if(v.hunterEquipment) return v.hunterEquipment;
-  v.g.traverse(o=>{
-    if(o.isMesh && o.geometry?.type==='CylinderGeometry' && o.position.y>.3 && o.position.y<1){
-      // The assigned villager keeps the existing proportions; a green accent
-      // distinguishes hunters without replacing the villager model.
-      o.material=mats.leaf2;
-    }
-  });
-
   const bow=new THREE.Group();
-  const handle=new THREE.Mesh(new THREE.BoxGeometry(.07,.22,.07),mats.wood);
-  handle.position.set(0,0,0);bow.add(handle);
-  const upper=new THREE.Mesh(new THREE.BoxGeometry(.055,.55,.055),mats.wood);
-  upper.position.set(.10,.34,0);upper.rotation.z=-.28;bow.add(upper);
-  const lower=new THREE.Mesh(new THREE.BoxGeometry(.055,.55,.055),mats.wood);
-  lower.position.set(.10,-.34,0);lower.rotation.z=.28;bow.add(lower);
-  bow.position.set(.38,1.05,.12);bow.rotation.z=-.16;bow.rotation.x=.12;
+  const handle=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,.13,5),mats.wood);
+  bow.add(handle);
+  const upper=new THREE.Mesh(new THREE.CylinderGeometry(.025,.035,.40,5),mats.wood);
+  upper.position.set(.09,.24,0);upper.rotation.z=-.36;bow.add(upper);
+  const lower=new THREE.Mesh(new THREE.CylinderGeometry(.025,.035,.40,5),mats.wood);
+  lower.position.set(.09,-.24,0);lower.rotation.z=.36;bow.add(lower);
+  const stringGeometry=new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(.20,.42,0),new THREE.Vector3(0,0,0),new THREE.Vector3(.20,-.42,0)
+  ]);
+  const string=new THREE.Line(stringGeometry,new THREE.LineBasicMaterial({color:0xd7c99e}));
+  bow.add(string);
+  bow.position.set(.40,.60,.25);bow.rotation.z=-.12;bow.rotation.x=.10;
   bow.traverse(o=>{if(o.isMesh){o.castShadow=true;}});
   v.g.add(bow);
+
+  const arm=new THREE.Mesh(new THREE.CylinderGeometry(.09,.11,.42,6),mats.wood);
+  arm.position.set(.28,.78,.10);
+  arm.rotation.z=-.55;
+  arm.castShadow=true;
+  v.g.add(arm);
+  const hand=new THREE.Mesh(new THREE.SphereGeometry(.085,6,5),new THREE.MeshStandardMaterial({color:0xe0b68e,roughness:1}));
+  hand.position.set(.40,.60,.25);
+  hand.castShadow=true;
+  v.g.add(hand);
 
   const meat=new THREE.Group();
   for(const [x,y,z,s] of [[-.12,.02,.05,.16],[.08,.05,.08,.14],[0,-.12,.13,.15]]){
     const bundle=new THREE.Mesh(new THREE.DodecahedronGeometry(s,0),mats.meat);
     bundle.position.set(x,y,z);bundle.castShadow=true;meat.add(bundle);
   }
-  meat.position.set(0,1.05,-.34);meat.visible=false;
+  meat.position.set(-.36,.82,.10);meat.visible=false;
   v.g.add(meat);
-  v.hunterEquipment={bow,meat};
+  v.hunterEquipment={bow,arm,hand,meat};
   return v.hunterEquipment;
 }
 
 function setHunterCarryingMeat(v,carrying){
   const equipment=makeHunterEquipment(v);
   equipment.bow.visible=!carrying;
+  equipment.arm.visible=!carrying;
+  equipment.hand.visible=!carrying;
   equipment.meat.visible=carrying;
+  return equipment.meat;
+}
+
+function zoneCanAcceptHuntingTarget(zone){
+  return zone.count-zone.reservedTargets>PROTECTED_DEER_PER_ZONE;
+}
+
+function reserveDeerForHunter(animal,v){
+  if(!animal||animal.state!=='living'||animal.isProtected||animal.claimedBy||animal.targetReserved||
+    !zoneCanAcceptHuntingTarget(animal.zone)) return false;
+  animal.claimedBy=v;
+  animal.targetReserved=true;
+  animal.zone.reservedTargets++;
+  return true;
+}
+
+function releaseDeerReservation(animal){
+  if(!animal) return;
+  if(animal.targetReserved){
+    animal.zone.reservedTargets=Math.max(0,animal.zone.reservedTargets-1);
+    animal.targetReserved=false;
+  }
+  animal.claimedBy=null;
+}
+
+function confirmDeerKill(animal,v){
+  if(!animal||animal.state!=='beingHunted'||animal.claimedBy!==v||
+    animal.isProtected||!animal.targetReserved||animal.zone.count<=PROTECTED_DEER_PER_ZONE) return false;
+  animal.zone.count--;
+  animal.zone.reservedTargets=Math.max(0,animal.zone.reservedTargets-1);
+  animal.targetReserved=false;
+  animal.state='fallen';
+  animal.g.position.y=.18;
+  animal.g.rotation.z=Math.PI/2;
+  return true;
 }
 
 function nearestLivingDeer(x,z,maxDistance=22){
   let best=null,bestDistance=Infinity;
   for(const animal of deer){
-    if(animal.state==='living' && !animal.claimedBy){
+    if(animal.state==='living'&&!animal.isProtected&&!animal.claimedBy&&zoneCanAcceptHuntingTarget(animal.zone)){
       const distance=Math.hypot(animal.g.position.x-x,animal.g.position.z-z);
       if(distance<bestDistance && distance<=maxDistance){
         best=animal;bestDistance=distance;
@@ -1055,10 +1179,72 @@ function nearestLivingDeer(x,z,maxDistance=22){
   return best;
 }
 
+function wildlifeTreeBlockingSegment(x1,z1,x2,z2){
+  const dx=x2-x1,dz=z2-z1,lengthSq=dx*dx+dz*dz;
+  for(const tree of trees){
+    const t=lengthSq>1e-8?THREE.MathUtils.clamp(((tree.x-x1)*dx+(tree.z-z1)*dz)/lengthSq,0,1):0;
+    const offsetX=tree.x-(x1+dx*t),offsetZ=tree.z-(z1+dz*t);
+    const clearance=.38*tree.group.scale.x+.42;
+    if(offsetX*offsetX+offsetZ*offsetZ<clearance*clearance) return tree;
+  }
+  return null;
+}
+
+function wildlifeSegmentClear(x1,z1,x2,z2){
+  return segmentClear(x1,z1,x2,z2)&&!wildlifeTreeBlockingSegment(x1,z1,x2,z2);
+}
+
+function wildlifeRoute(startX,startZ,targetX,targetZ){
+  const route=movementWaypoint(startX,startZ,targetX,targetZ);
+  if(!route) return null;
+  const minX=-MAP_HALF_SIZE+WILDLIFE_MAP_MARGIN;
+  const maxX=MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN;
+  const minZ=-MAP_HALF_SIZE+WILDLIFE_MAP_MARGIN;
+  const maxZ=MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN;
+  if(route.some(point=>point.x<minX||point.x>maxX||point.z<minZ||point.z>maxZ)) return null;
+  for(let detour=0;detour<12;detour++){
+    let inserted=false;
+    let from={x:startX,z:startZ};
+    for(let i=0;i<route.length;i++){
+      const to=route[i];
+      const tree=wildlifeTreeBlockingSegment(from.x,from.z,to.x,to.z);
+      if(tree){
+        const clearance=.38*tree.group.scale.x+.52;
+        let best=null,bestLength=Infinity;
+        for(let side=0;side<8;side++){
+          const angle=side*Math.PI/4;
+          const candidate={
+            x:THREE.MathUtils.clamp(tree.x+Math.cos(angle)*clearance,-MAP_HALF_SIZE+WILDLIFE_MAP_MARGIN,MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN),
+            z:THREE.MathUtils.clamp(tree.z+Math.sin(angle)*clearance,-MAP_HALF_SIZE+WILDLIFE_MAP_MARGIN,MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN)
+          };
+          if(pointBlocked(candidate.x,candidate.z,.48)||
+            !wildlifeSegmentClear(from.x,from.z,candidate.x,candidate.z)||
+            !wildlifeSegmentClear(candidate.x,candidate.z,to.x,to.z)) continue;
+          const length=Math.hypot(candidate.x-from.x,candidate.z-from.z)+
+            Math.hypot(to.x-candidate.x,to.z-candidate.z);
+          if(length<bestLength){best=candidate;bestLength=length;}
+        }
+        if(!best) return null;
+        route.splice(i,0,best);
+        inserted=true;
+        break;
+      }
+      from=to;
+    }
+    if(!inserted) return route;
+  }
+  return null;
+}
+
 function updateDeer(dt){
   for(const animal of deer){
-    if(animal.state==='hunted'||animal.state==='fallen'||animal.state==='harvested') continue;
+    if(animal.state==='beingHunted'||animal.state==='fallen'||animal.state==='harvested') continue;
+    const minX=-MAP_HALF_SIZE+WILDLIFE_MAP_MARGIN;
+    const maxX=MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN;
+    const minZ=-MAP_HALF_SIZE+WILDLIFE_MAP_MARGIN;
+    const maxZ=MAP_HALF_SIZE-WILDLIFE_MAP_MARGIN;
     animal.decisionTimer-=dt;
+    animal.fleeRepathTimer=Math.max(0,(animal.fleeRepathTimer||0)-dt);
     let fleeing=false;
     let fleeDirection=null;
     for(const v of villagers){
@@ -1073,23 +1259,71 @@ function updateDeer(dt){
       }
     }
     if(fleeing){
-      const fleeX=animal.g.position.x+(fleeDirection.x-animal.g.position.x)*3;
-      const fleeZ=animal.g.position.z+(fleeDirection.z-animal.g.position.z)*3;
-      animal.target.set(fleeX,0,fleeZ);
-      animal.decisionTimer=Math.max(animal.decisionTimer,1);
-      animal.navigation=null;
-    }else if(animal.decisionTimer<=0){
+      if(!animal.fleeing||animal.fleeRepathTimer<=0){
+        const fleeX=THREE.MathUtils.clamp(animal.g.position.x+(fleeDirection.x-animal.g.position.x)*7,minX,maxX);
+        const fleeZ=THREE.MathUtils.clamp(animal.g.position.z+(fleeDirection.z-animal.g.position.z)*7,minZ,maxZ);
+        animal.target.set(fleeX,0,fleeZ);
+        animal.wildlifeRoute=null;
+        animal.navigation=null;
+        animal.fleeRepathTimer=.45;
+      }
+      animal.fleeing=true;
+      animal.grazeTimer=0;
+      animal.decisionTimer=Math.max(animal.decisionTimer,.7);
+    }else{
+      animal.fleeing=false;
+      animal.fleeRepathTimer=0;
+    }
+    if(!fleeing&&animal.grazeTimer>0){
+      animal.grazeTimer=Math.max(0,animal.grazeTimer-dt);
+      continue;
+    }else if(!fleeing&&animal.decisionTimer<=0){
+      if(Math.random()<.35){
+        animal.grazeTimer=1.5+Math.random()*2.5;
+        animal.decisionTimer=2+Math.random()*3;
+        continue;
+      }
       const angle=Math.random()*Math.PI*2;
       const radius=2.5+Math.random()*5;
-      let x=animal.zone.x+Math.cos(angle)*radius;
-      let z=animal.zone.z+Math.sin(angle)*radius;
-      x=Math.max(-MAP_HALF_SIZE+3,Math.min(MAP_HALF_SIZE-3,x));
-      z=Math.max(-MAP_HALF_SIZE+3,Math.min(MAP_HALF_SIZE-3,z));
+      let x=THREE.MathUtils.clamp(animal.zone.x+Math.cos(angle)*radius,minX,maxX);
+      let z=THREE.MathUtils.clamp(animal.zone.z+Math.sin(angle)*radius,minZ,maxZ);
       animal.target.set(x,0,z);
       animal.decisionTimer=2+Math.random()*5;
+      animal.wildlifeRoute=null;
     }
-    const speedScale=fleeing?3.1:1.0;
-    const reached=moveActorToward(animal,animal.target.x,animal.target.z,dt,.28,speedScale,null,false);
+    const speedScale=fleeing?1.35:1.0;
+    const targetChanged=!animal.wildlifeRoute||
+      Math.hypot(animal.routeTargetX-animal.target.x,animal.routeTargetZ-animal.target.z)>.2||
+      animal.routeRevision!==buildingLayoutRevision;
+    if(targetChanged){
+      animal.wildlifeRoute=wildlifeRoute(
+        animal.g.position.x,animal.g.position.z,animal.target.x,animal.target.z);
+      animal.routeTargetX=animal.target.x;
+      animal.routeTargetZ=animal.target.z;
+      animal.routeRevision=buildingLayoutRevision;
+      animal.navigation=null;
+    }
+    if(!animal.wildlifeRoute||!animal.wildlifeRoute.length){
+      animal.grazeTimer=Math.max(animal.grazeTimer,.5);
+      animal.decisionTimer=Math.min(animal.decisionTimer,.5);
+      continue;
+    }
+    const waypoint=animal.wildlifeRoute[0];
+    const reached=moveActorToward(animal,waypoint.x,waypoint.z,dt,.28,speedScale,null,false);
+    if(reached&&animal.wildlifeRoute.length>1){
+      animal.wildlifeRoute.shift();
+      animal.navigation=null;
+    }
+    const p=animal.g.position;
+    if(p.x<minX||p.x>maxX||p.z<minZ||p.z>maxZ){
+      p.x=THREE.MathUtils.clamp(p.x,minX,maxX);
+      p.z=THREE.MathUtils.clamp(p.z,minZ,maxZ);
+      animal.navigation=null;
+    }
+    if(reached&&!fleeing&&animal.wildlifeRoute.length===1){
+      animal.grazeTimer=1.5+Math.random()*2.5;
+      animal.decisionTimer=2+Math.random()*3;
+    }
     if(!reached && pointBlocked(animal.target.x,animal.target.z,.48)){
       animal.target.set(animal.zone.x,0,animal.zone.z);
       animal.navigation=null;
@@ -1099,13 +1333,39 @@ function updateDeer(dt){
 
 function updateWildlifeRecovery(dt){
   for(const zone of wildlifeZones){
-    if(zone.count>=zone.capacity) continue;
+    if(zone.count>=zone.capacity){
+      zone.recoveryTimer=0;
+      zone.recoveryActive=false;
+      continue;
+    }
+    if(!zone.recoveryActive){
+      zone.recoveryTimer=WILDLIFE_RECOVERY_SECONDS;
+      zone.recoveryActive=true;
+      continue;
+    }
     zone.recoveryTimer-=dt;
     if(zone.recoveryTimer<=0){
       if(spawnDeerInZone(zone)){
-        zone.recoveryTimer=45;
+        if(zone.count>=zone.capacity){
+          zone.recoveryTimer=0;
+          zone.recoveryActive=false;
+        }else{
+          zone.recoveryTimer=WILDLIFE_RECOVERY_SECONDS;
+        }
+      }else{
+        zone.recoveryTimer=WILDLIFE_SPAWN_RETRY_SECONDS;
       }
     }
+  }
+}
+
+function startWildlifeRecovery(zone){
+  if(zone.count>=zone.capacity){
+    zone.recoveryTimer=0;
+    zone.recoveryActive=false;
+  }else if(!zone.recoveryActive){
+    zone.recoveryTimer=WILDLIFE_RECOVERY_SECONDS;
+    zone.recoveryActive=true;
   }
 }
 
@@ -1290,7 +1550,7 @@ renderer.domElement.addEventListener('pointercancel', () => { placementPointer =
 function nearestAvailableTree(x,z) {
   let best=null, bestD=Infinity;
   for (const tree of trees) {
-    if (tree.remaining<=0) continue;
+    if (tree.remaining<=0||tree.removed||tree.reservedBy) continue;
     const d=Math.hypot(tree.x-x,tree.z-z);
     if (d<bestD && d<18) { best=tree; bestD=d; }
   }
@@ -1311,7 +1571,7 @@ function updateHunterJobs(dt){
         villager,phase:'idle',timer:0,deer:null,cargo:0,meatMesh:null,
         searchRetryTimer:0,storeTarget:null,storeApproach:null,
         storeApproachRevision:-1,storeRetryTimer:0,returnApproach:null,
-        returnApproachRevision:-1
+        returnApproachRevision:-1,searchRange:22
       });
     }
     for(const worker of shack.workers){
@@ -1340,13 +1600,13 @@ function updateHunterJobs(dt){
           v.nameTag.setStatus('Awaiting Deer');
           continue;
         }
-        const animal=nearestLivingDeer(shack.x,shack.z);
-        if(!animal){
+        const animal=nearestLivingDeer(shack.x,shack.z,worker.searchRange);
+        if(!animal||!reserveDeerForHunter(animal,v)){
+          worker.searchRange=Math.min(HUNTER_MAX_SEARCH_DISTANCE,worker.searchRange+8);
           worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
           v.nameTag.setStatus('Awaiting Deer');
           continue;
         }
-        animal.claimedBy=v;
         worker.deer=animal;
         worker.phase='toDeer';
         v.navigation=null;
@@ -1355,17 +1615,18 @@ function updateHunterJobs(dt){
 
       if(worker.phase==='toDeer'){
         const animal=worker.deer;
-        if(!animal||animal.state==='harvested'||animal.claimedBy!==v){
+        if(!animal||animal.state!=='living'||animal.claimedBy!==v||!animal.targetReserved){
+          if(animal&&animal.claimedBy===v) releaseDeerReservation(animal);
           worker.deer=null;worker.phase='idle';worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
           v.navigation=null;continue;
         }
-        if(moveWorkerTo(v,animal.g.position.x,animal.g.position.z,dt,.95)){
-          animal.state='hunted';
+        if(moveActorToward(v,animal.g.position.x,animal.g.position.z,dt,.95,3.0)){
+          animal.state='beingHunted';
           worker.phase='hunting';
           worker.timer=HUNTER_HUNT_SECONDS;
           v.nameTag.setStatus('Hunting');
         }else if(navigationFailed(v)){
-          animal.claimedBy=null;
+          releaseDeerReservation(animal);
           worker.deer=null;worker.phase='idle';worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
           v.navigation=null;
           v.nameTag.setStatus('Blocked');
@@ -1377,24 +1638,38 @@ function updateHunterJobs(dt){
 
       if(worker.phase==='hunting'){
         const animal=worker.deer;
-        if(!animal){worker.phase='idle';continue;}
+        if(!animal||animal.state!=='beingHunted'||animal.claimedBy!==v){
+          if(animal&&animal.claimedBy===v) releaseDeerReservation(animal);
+          worker.deer=null;worker.phase='idle';worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
+          continue;
+        }
         worker.timer-=dt;
         v.g.rotation.y=Math.atan2(animal.g.position.x-v.g.position.x,animal.g.position.z-v.g.position.z);
         v.nameTag.setStatus('Hunting');
         if(worker.timer<=0){
-          animal.state='fallen';
-          animal.g.position.y=.18;
-          animal.g.rotation.z=Math.PI/2;
-          worker.phase='harvesting';
-          worker.timer=HUNTER_HARVEST_SECONDS;
-          v.nameTag.setStatus('Harvesting');
+          if(confirmDeerKill(animal,v)){
+            worker.phase='harvesting';
+            worker.timer=HUNTER_HARVEST_SECONDS;
+            v.nameTag.setStatus('Harvesting');
+          }else{
+            if(animal.state==='beingHunted') animal.state='living';
+            releaseDeerReservation(animal);
+            worker.deer=null;
+            worker.phase='idle';
+            worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
+            v.navigation=null;
+            v.nameTag.setStatus('Awaiting Deer');
+          }
         }
         continue;
       }
 
       if(worker.phase==='harvesting'){
         const animal=worker.deer;
-        if(!animal){worker.phase='idle';continue;}
+        if(!animal||animal.state!=='fallen'||animal.claimedBy!==v){
+          worker.deer=null;worker.phase='idle';worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
+          continue;
+        }
         worker.timer-=dt;
         v.g.rotation.y=Math.atan2(animal.g.position.x-v.g.position.x,animal.g.position.z-v.g.position.z);
         v.nameTag.setStatus('Harvesting');
@@ -1404,17 +1679,10 @@ function updateHunterJobs(dt){
           if(deerIndex>=0) deer.splice(deerIndex,1);
           animal.state='harvested';
           animal.claimedBy=null;
-          animal.zone.count=Math.max(0,animal.zone.count-1);
-          animal.zone.recoveryTimer=45;
+          startWildlifeRecovery(animal.zone);
 
           worker.cargo=HUNTER_MEAT_PER_HUNT;
-          worker.meatMesh=new THREE.Group();
-          for(const [x,y,z,s] of [[-.12,1.02,-.20,.16],[.10,1.08,-.22,.14],[0,1.18,-.05,.15]]){
-            const piece=new THREE.Mesh(new THREE.DodecahedronGeometry(s,0),mats.meat);
-            piece.position.set(x,y,z);piece.castShadow=true;worker.meatMesh.add(piece);
-          }
-          v.g.add(worker.meatMesh);
-          setHunterCarryingMeat(v,true);
+          worker.meatMesh=setHunterCarryingMeat(v,true);
           worker.deer=null;
           worker.phase='toGranary';
           worker.storeTarget=null;
@@ -1450,8 +1718,8 @@ function updateHunterJobs(dt){
           }
           food+=worker.cargo;
           worker.cargo=0;
-          if(worker.meatMesh){v.g.remove(worker.meatMesh);worker.meatMesh=null;}
           setHunterCarryingMeat(v,false);
+          worker.meatMesh=null;
           refresh();
           worker.phase='return';
           worker.storeTarget=null;
@@ -1484,6 +1752,7 @@ function updateHunterJobs(dt){
         if(moveWorkerTo(v,worker.returnApproach.x,worker.returnApproach.z,dt)){
           worker.phase='idle';
           worker.searchRetryTimer=1;
+          worker.searchRange=22;
           v.nameTag.setStatus('Hunter');
         }else if(navigationFailed(v)){
           worker.returnApproach=null;
@@ -1506,6 +1775,7 @@ function updateLumberJobs(dt) {
       if (wood >= woodCapacity()) continue;
       camp.tree=nearestAvailableTree(camp.x,camp.z);
       if (!camp.tree) continue;
+      camp.tree.reservedBy=camp;
       camp.phase='toTree';
     }
     if (camp.phase==='toTree') {
@@ -1514,6 +1784,10 @@ function updateLumberJobs(dt) {
         v.nameTag.setStatus('Lumber');
         toast('A villager is gathering lumber.');
       } else if(navigationFailed(v)){
+        if(camp.tree&&camp.tree.reservedBy===camp) camp.tree.reservedBy=null;
+        camp.tree=null;
+        camp.phase='idle';
+        v.navigation=null;
         v.nameTag.setStatus('Blocked');
       }
     } else if (camp.phase==='chopping') {
@@ -1521,11 +1795,13 @@ function updateLumberJobs(dt) {
       // A subtle chopping motion while working.
       v.g.rotation.y=Math.atan2(camp.tree.x-v.g.position.x,camp.tree.z-v.g.position.z);
       if (camp.timer<=0) {
-        camp.tree.remaining--;
-        if (camp.tree.remaining===0) {
-          scene.remove(camp.tree.group);
+        const harvestedTree=camp.tree;
+        harvestedTree.remaining--;
+        if (harvestedTree.remaining===0) {
+          removeHarvestedTree(harvestedTree);
         } else {
-          camp.tree.group.scale.multiplyScalar(.82);
+          harvestedTree.group.scale.multiplyScalar(.82);
+          harvestedTree.reservedBy=null;
         }
         camp.carry=3;
         if(camp.logMesh) v.g.remove(camp.logMesh);

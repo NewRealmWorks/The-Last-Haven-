@@ -1,14 +1,21 @@
-# The Last Haven — Prototype 2.6
+# The Last Haven — Prototype 2.7
 
-## Changes in Prototype 2.6
+## Changes in Prototype 2.7
 
-- Added an initial deer wildlife population across the four outer woodland regions. Deer wander independently and flee from nearby Hunters.
-- Added a renewable population system: harvested deer are gradually replaced after a 45-second recovery interval.
-- Added the constructible Hunter's Shack for 14 wood and 4 stone.
-- Each Hunter's Shack can employ up to two Hunters. Hunters claim one deer at a time, pursue it, complete a hunting phase, leave a visible fallen body, harvest it, and carry 4 meat to a reachable Granary.
-- Meat uses the existing Food inventory and is credited only after successful Granary delivery. Full or inaccessible storage safely retains carried meat.
-- Hunters have a visible bow and switch to a visible meat bundle while carrying meat.
-- Wildlife, hunting, harvesting, meat delivery, and population recovery advance through the existing shared game-speed simulation timer.
+- Expanded each of the four independent wildlife zones to 6 deer, with a protected minimum of 2 per zone (24 maximum and 8 protected overall).
+- Marked two deer per zone as protected, reserved eligible targets before pursuit, and rechecked protection and population before a kill, preventing concurrent Hunters from hunting below the minimum.
+- Kept the 45-second per-deer recovery cadence, with independent zone timers, safe 5-second spawn retries, and no reset when another deer is harvested during an active countdown.
+- Increased wilderness tree density with irregular outer-woodland and corner clusters plus scattered edge trees, while leaving the central buildable area and deer spawn clearings open.
+- Removed fully harvested trees from wildlife obstruction checks and reserve trees while Lumber workers travel to and chop them.
+- Increased the active tree count from 114 in the corrected 2.6 source to 224 at startup (+110, about 96%).
+
+## Prototype 2.6 corrections
+
+- Replaced the indistinct animal silhouette with a low-poly deer model featuring a long neck, slender legs, and antlers.
+- Corrected chase speeds so hunters can catch fleeing deer; deer now graze, stay inside map bounds, and do not move once caught or fallen.
+- Improved the bow/hand attachment and use a single meat bundle that switches in place for delivery.
+- Hunters expand their search radius from 22 to the 78-unit map width as local deer become scarce; population recovery remains capped by each wildlife zone and waits 45 simulated seconds after a harvest.
+- Confirmed hunting, harvest, retries, deer movement, and recovery continue using the shared game-speed simulation.
 
 # The Last Haven — Prototype 2.5
 
