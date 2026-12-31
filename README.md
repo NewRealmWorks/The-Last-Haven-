@@ -1,4 +1,22 @@
-# The Last Haven — Prototype 2.4
+# The Last Haven — Prototype 2.6
+
+## Changes in Prototype 2.6
+
+- Added an initial deer wildlife population across the four outer woodland regions. Deer wander independently and flee from nearby Hunters.
+- Added a renewable population system: harvested deer are gradually replaced after a 45-second recovery interval.
+- Added the constructible Hunter's Shack for 14 wood and 4 stone.
+- Each Hunter's Shack can employ up to two Hunters. Hunters claim one deer at a time, pursue it, complete a hunting phase, leave a visible fallen body, harvest it, and carry 4 meat to a reachable Granary.
+- Meat uses the existing Food inventory and is credited only after successful Granary delivery. Full or inaccessible storage safely retains carried meat.
+- Hunters have a visible bow and switch to a visible meat bundle while carrying meat.
+- Wildlife, hunting, harvesting, meat delivery, and population recovery advance through the existing shared game-speed simulation timer.
+
+# The Last Haven — Prototype 2.5
+
+## Changes in Prototype 2.5
+
+- Added a compact four-choice game-speed selector (0.5×, 1×, 2×, 3×), defaulting to 1×.
+- Simulation systems share scaled game-time delta. Faster settings use bounded substeps so villager movement and job timers remain synchronized without large frame steps.
+- Camera controls, UI responsiveness, rendering cadence, and gameplay balance values are unchanged.
 
 ## Changes in Prototype 2.4
 

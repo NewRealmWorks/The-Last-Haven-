@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 2.4</title>
+  <title>The Last Haven — Prototype 2.6</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -18,6 +18,9 @@
     #resources { display:flex; gap:12px; flex-wrap:wrap; font-size:12px; }
     #resources b { color:#f1d68c; font-weight:650; }
     #foodRate { color:#c6c7ad; font-size:10px; white-space:nowrap; }
+    .speed-control { display:flex; align-items:center; gap:3px; padding:3px; border:1px solid rgba(235,225,190,.22); border-radius:8px; background:rgba(10,18,15,.4); flex:0 0 auto; }
+    .speed-control button { padding:5px 7px; border-radius:6px; font-size:10px; line-height:1; }
+    .speed-control button[aria-pressed="true"] { background:#8b6939; border-color:#f1d68c; color:#fff8e6; }
     #bottom { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; }
     #tools { display:flex; flex-wrap:wrap; gap:7px; max-width:min(560px, 75vw); }
     button { pointer-events:auto; border:1px solid #a6a17d; color:#f8f1dc; background:#34483b; border-radius:9px; padding:9px 12px; font-weight:600; font-size:12px; cursor:pointer; }
@@ -32,6 +35,8 @@
       .top { align-items:stretch; }
       #resources { gap:7px; font-size:10px; }
       .panel { padding:8px; }
+      .speed-control { gap:2px; padding:2px; }
+      .speed-control button { padding:4px 5px; font-size:9px; }
       #bottom { align-items:stretch; flex-direction:column-reverse; }
       #tools { max-width:100%; }
       button { padding:9px 10px; }
@@ -46,13 +51,19 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 2.4</div>
+      <div class="sub">A living settlement-builder prototype · 2.6</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
       <span>🪨 <b id="stone">25</b> stone <small id="stoneCap">/ 100</small></span>
       <span>🍞 <b id="food">60</b> food <small id="foodCap">/ 100</small> <small id="foodRate">+18/min · −12/min</small></span>
       <span>👥 <b id="pop">8</b> people</span>
+      <div class="speed-control" id="speedControl" role="group" aria-label="Game speed">
+        <button type="button" data-game-speed="0.5" aria-pressed="false" title="Half speed">0.5×</button>
+        <button type="button" data-game-speed="1" aria-pressed="true" title="Normal speed">1×</button>
+        <button type="button" data-game-speed="2" aria-pressed="false" title="Double speed">2×</button>
+        <button type="button" data-game-speed="3" aria-pressed="false" title="Triple speed">3×</button>
+      </div>
     </div>
   </div>
   <div id="bottom">
@@ -65,10 +76,11 @@
       <button data-build="granary">Granary · 8 wood</button>
       <button data-build="well">Well · 8 stone</button>
       <button data-build="quarry">Stone Quarry · 12 wood</button>
+      <button data-build="hunter">Hunter's Shack · 14 wood · 4 stone</button>
       <button data-build="stoneHouse">Stone House · 16 wood · 12 stone</button>
       <button data-build="stoneWarehouse">Stone Warehouse · 12 wood · 8 stone</button>
     </div>
-    <div class="panel" id="hint">Villagers gradually wear continuous dirt paths as they travel. Stockpiles and Stone Warehouses store construction materials; Granaries store food.</div>
+    <div class="panel" id="hint">Villagers gradually wear continuous dirt paths as they travel. Stockpiles and Stone Warehouses store construction materials; Granaries store food and hunted meat.</div>
   </div>
 </div>
 <div id="help">WASD: move · Q/E: rotate · R: return to village · LMB drag: pan · RMB drag: rotate · Wheel: zoom · Ctrl + click: repeat</div>
@@ -128,7 +140,10 @@ const mats = {
   stone: new THREE.MeshStandardMaterial({color:0x8b9289, roughness:1}),
   leaf: new THREE.MeshStandardMaterial({color:0x426d4a, roughness:1}),
   leaf2: new THREE.MeshStandardMaterial({color:0x5d8552, roughness:1}),
-  gold: new THREE.MeshStandardMaterial({color:0xd3b46c, roughness:.8})
+  gold: new THREE.MeshStandardMaterial({color:0xd3b46c, roughness:.8}),
+  deer: new THREE.MeshStandardMaterial({color:0x9a7351, roughness:1}),
+  deerDark: new THREE.MeshStandardMaterial({color:0x604633, roughness:1}),
+  meat: new THREE.MeshStandardMaterial({color:0x9e5a43, roughness:.9})
 };
 
 function createSeededRandom(seed){
@@ -244,10 +259,26 @@ const granaries=[];
 const farms=[];
 const quarries=[];
 const stoneWarehouses=[];
+const hunterShacks=[];
+const deer=[];
 let selected='select';
 let wood=40, stone=25, food=60, population=6;
 const STORAGE_PER_BUILDING=100;
 const ui={wood:document.getElementById('wood'),stone:document.getElementById('stone'),food:document.getElementById('food'),pop:document.getElementById('pop'),foodRate:document.getElementById('foodRate'),woodCap:document.getElementById('woodCap'),stoneCap:document.getElementById('stoneCap'),foodCap:document.getElementById('foodCap')};
+const MAX_SIMULATION_STEP=.05;
+let simulationSpeed=1,simulationTime=0;
+const gameSpeedButtons=[...document.querySelectorAll('[data-game-speed]')];
+function setSimulationSpeed(speed){
+  simulationSpeed=speed;
+  for(const button of gameSpeedButtons){
+    const active=Number(button.dataset.gameSpeed)===speed;
+    button.setAttribute('aria-pressed',String(active));
+    button.classList.toggle('active',active);
+  }
+}
+for(const button of gameSpeedButtons){
+  button.addEventListener('click',()=>setSimulationSpeed(Number(button.dataset.gameSpeed)));
+}
 const FOOD_PER_HARVEST=3;
 const FOOD_CYCLE_SECONDS=10;
 const STONE_PER_QUARRY_CYCLE=2;
@@ -371,6 +402,7 @@ function addBuildingLabel(group, type) {
     granary: 'Granary',
     well: 'Well',
     quarry: 'Stone Quarry',
+    hunter: "Hunter's Shack",
     stoneHouse: 'Stone House',
     stoneWarehouse: 'Stone Warehouse'
   };
@@ -414,7 +446,7 @@ function addBuildingLabel(group, type) {
 
 function buildingFootprint(type){
   // Half-extents include roof overhangs and a little clearance for villagers.
-  const footprints={townhall:[2.45,2.05],house:[1.72,1.48],lumber:[1.48,1.25],stockpile:[1.62,1.48],granary:[1.68,1.50],well:[1.05,1.0],quarry:[1.7,1.5],stoneHouse:[1.9,1.65],stoneWarehouse:[1.8,1.6],farm:null};
+  const footprints={townhall:[2.45,2.05],house:[1.72,1.48],lumber:[1.48,1.25],hunter:[1.48,1.30],stockpile:[1.62,1.48],granary:[1.68,1.50],well:[1.05,1.0],quarry:[1.7,1.5],stoneHouse:[1.9,1.65],stoneWarehouse:[1.8,1.6],farm:null};
   return type==='farm' ? null : footprints[type]||[1.5,1.5];
 }
 function treeIntersectsBuildingFootprint(tree,type,x,z,rotationY=0){
@@ -657,6 +689,15 @@ function building(type,x,z,initial=false,preview=false,rotationY=0){
     box(.12,1.15,.12,mats.wood,-1.25,.575,-.5,g);
     box(.12,1.15,.12,mats.wood,1.25,.575,-.5,g);
     box(2.6,.12,.12,mats.wood,0,1.15,-.5,g);
+  } else if(type==='hunter'){
+    box(2.15,1.15,1.75,mats.wood,0,.575,0,g);
+    const roof=box(2.55,.18,2.15,mats.roof,0,1.25,0,g);roof.rotation.z=.055;
+    box(.48,.82,.08,mats.deerDark,0,.41,0.91,g);
+    const rack=box(1.55,.10,.10,mats.wood,0,1.02,-.9,g);
+    for(let i=-1;i<=1;i++){
+      const arrow=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,.85,5),mats.wood);
+      arrow.position.set(i*.32,1.28,-.9);arrow.rotation.z=.12*i;arrow.castShadow=true;g.add(arrow);
+    }
   } else if(type==='stoneHouse'){
     box(2.5,1.5,2.0,mats.stone,0,.75,0,g);
     const roof=new THREE.Mesh(new THREE.ConeGeometry(1.85,1.0,4),mats.roof);
@@ -700,6 +741,7 @@ function building(type,x,z,initial=false,preview=false,rotationY=0){
   if(type==='granary') granaries.push({x,z,group:g});
   if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0,phase:'working',carry:0,foodMesh:null,workTarget:null,workMoveTimer:0,workRouteRevision:buildingLayoutRevision,workRetryTimer:0,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
   if(type==='quarry') quarries.push({x,z,group:g,workers:[]});
+  if(type==='hunter') hunterShacks.push({x,z,group:g,workers:[],searchRetryTimer:0});
   if(type==='stoneWarehouse') stoneWarehouses.push({x,z,group:g});
   return g;
 }
@@ -889,7 +931,185 @@ function makeVillager(x,z,index){
 }
 for(let i=0;i<6;i++){const a=i/6*Math.PI*2,radius=i===3?3.6:4.2;makeVillager(-1+Math.cos(a)*radius,-1+Math.sin(a)*radius,i);}
 
-const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},stockpile:{wood:8,stone:0},granary:{wood:8,stone:0},well:{wood:0,stone:8},quarry:{wood:12,stone:0},stoneHouse:{wood:16,stone:12},stoneWarehouse:{wood:12,stone:8}};
+const WILDLIFE_ZONE_CONFIG=[
+  {x:28,z:7,capacity:3},
+  {x:-28,z:8,capacity:3},
+  {x:9,z:-28,capacity:3},
+  {x:-9,z:28,capacity:3}
+];
+const wildlifeZones=WILDLIFE_ZONE_CONFIG.map(zone=>({...zone,count:0,recoveryTimer:0}));
+const HUNTER_WORKER_CAPACITY=2;
+const HUNTER_MEAT_PER_HUNT=4;
+const HUNTER_SEARCH_RETRY_SECONDS=5;
+const HUNTER_HUNT_SECONDS=2.2;
+const HUNTER_HARVEST_SECONDS=3;
+const HUNTER_ROUTE_RETRY_SECONDS=4;
+
+function clearOfWildlifeSpawn(x,z){
+  if(Math.abs(x)>BUILD_LIMIT+12||Math.abs(z)>BUILD_LIMIT+12||Math.hypot(x,z)<10) return false;
+  if(pointBlocked(x,z,.48)) return false;
+  for(const tree of trees){
+    if(Math.hypot(tree.x-x,tree.z-z)<1.3) return false;
+  }
+  return true;
+}
+
+function makeDeer(zone,x,z){
+  const g=new THREE.Group();
+  g.position.set(x,0,z);
+  g.rotation.y=Math.random()*Math.PI*2;
+  const body=new THREE.Mesh(new THREE.SphereGeometry(.48,8,6),mats.deer);
+  body.position.set(0,.58,0);body.scale.set(.72,1.05,1.55);body.castShadow=true;body.receiveShadow=true;g.add(body);
+  const chest=new THREE.Mesh(new THREE.SphereGeometry(.28,8,6),mats.deer);
+  chest.position.set(0,.68,.42);chest.castShadow=true;g.add(chest);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.20,8,6),mats.deer);
+  head.position.set(0,.82,.68);head.scale.set(.82,1,.78);head.castShadow=true;g.add(head);
+  const snout=new THREE.Mesh(new THREE.BoxGeometry(.18,.10,.18),mats.deerDark);
+  snout.position.set(0,.70,.86);snout.castShadow=true;g.add(snout);
+  for(const side of [-1,1]){
+    const ear=new THREE.Mesh(new THREE.ConeGeometry(.09,.24,4),mats.deerDark);
+    ear.position.set(side*.15,.98,.66);ear.rotation.z=side*.55;ear.castShadow=true;g.add(ear);
+  }
+  for(const xOffset of [-.16,.16]){
+    for(const zOffset of [-.30,.30]){
+      const leg=new THREE.Mesh(new THREE.CylinderGeometry(.055,.045,.48,5),mats.deerDark);
+      leg.position.set(xOffset,.24,zOffset);leg.castShadow=true;g.add(leg);
+    }
+  }
+  scene.add(g);
+  const deerRef={
+    g,zone,state:'living',target:new THREE.Vector3(x,0,z),
+    navigation:null,speed:.42+Math.random()*0.18,
+    decisionTimer:Math.random()*2,claimedBy:null
+  };
+  deer.push(deerRef);
+  zone.count++;
+  return deerRef;
+}
+
+function spawnDeerInZone(zone){
+  for(let attempt=0;attempt<40;attempt++){
+    const angle=Math.random()*Math.PI*2;
+    const radius=3+Math.random()*7;
+    const x=zone.x+Math.cos(angle)*radius;
+    const z=zone.z+Math.sin(angle)*radius;
+    if(clearOfWildlifeSpawn(x,z)){
+      makeDeer(zone,x,z);
+      return true;
+    }
+  }
+  return false;
+}
+for(const zone of wildlifeZones){
+  for(let i=0;i<zone.capacity;i++) spawnDeerInZone(zone);
+}
+
+function makeHunterEquipment(v){
+  if(v.hunterEquipment) return v.hunterEquipment;
+  v.g.traverse(o=>{
+    if(o.isMesh && o.geometry?.type==='CylinderGeometry' && o.position.y>.3 && o.position.y<1){
+      // The assigned villager keeps the existing proportions; a green accent
+      // distinguishes hunters without replacing the villager model.
+      o.material=mats.leaf2;
+    }
+  });
+
+  const bow=new THREE.Group();
+  const handle=new THREE.Mesh(new THREE.BoxGeometry(.07,.22,.07),mats.wood);
+  handle.position.set(0,0,0);bow.add(handle);
+  const upper=new THREE.Mesh(new THREE.BoxGeometry(.055,.55,.055),mats.wood);
+  upper.position.set(.10,.34,0);upper.rotation.z=-.28;bow.add(upper);
+  const lower=new THREE.Mesh(new THREE.BoxGeometry(.055,.55,.055),mats.wood);
+  lower.position.set(.10,-.34,0);lower.rotation.z=.28;bow.add(lower);
+  bow.position.set(.38,1.05,.12);bow.rotation.z=-.16;bow.rotation.x=.12;
+  bow.traverse(o=>{if(o.isMesh){o.castShadow=true;}});
+  v.g.add(bow);
+
+  const meat=new THREE.Group();
+  for(const [x,y,z,s] of [[-.12,.02,.05,.16],[.08,.05,.08,.14],[0,-.12,.13,.15]]){
+    const bundle=new THREE.Mesh(new THREE.DodecahedronGeometry(s,0),mats.meat);
+    bundle.position.set(x,y,z);bundle.castShadow=true;meat.add(bundle);
+  }
+  meat.position.set(0,1.05,-.34);meat.visible=false;
+  v.g.add(meat);
+  v.hunterEquipment={bow,meat};
+  return v.hunterEquipment;
+}
+
+function setHunterCarryingMeat(v,carrying){
+  const equipment=makeHunterEquipment(v);
+  equipment.bow.visible=!carrying;
+  equipment.meat.visible=carrying;
+}
+
+function nearestLivingDeer(x,z,maxDistance=22){
+  let best=null,bestDistance=Infinity;
+  for(const animal of deer){
+    if(animal.state==='living' && !animal.claimedBy){
+      const distance=Math.hypot(animal.g.position.x-x,animal.g.position.z-z);
+      if(distance<bestDistance && distance<=maxDistance){
+        best=animal;bestDistance=distance;
+      }
+    }
+  }
+  return best;
+}
+
+function updateDeer(dt){
+  for(const animal of deer){
+    if(animal.state==='hunted'||animal.state==='fallen'||animal.state==='harvested') continue;
+    animal.decisionTimer-=dt;
+    let fleeing=false;
+    let fleeDirection=null;
+    for(const v of villagers){
+      if(!v.job||!hunterShacks.includes(v.job)) continue;
+      const dx=animal.g.position.x-v.g.position.x;
+      const dz=animal.g.position.z-v.g.position.z;
+      const distance=Math.hypot(dx,dz);
+      if(distance<6){
+        fleeing=true;
+        fleeDirection={x:animal.g.position.x+(distance>.001?dx/distance:Math.cos(animal.g.rotation.y)),z:animal.g.position.z+(distance>.001?dz/distance:Math.sin(animal.g.rotation.y))};
+        break;
+      }
+    }
+    if(fleeing){
+      const fleeX=animal.g.position.x+(fleeDirection.x-animal.g.position.x)*3;
+      const fleeZ=animal.g.position.z+(fleeDirection.z-animal.g.position.z)*3;
+      animal.target.set(fleeX,0,fleeZ);
+      animal.decisionTimer=Math.max(animal.decisionTimer,1);
+      animal.navigation=null;
+    }else if(animal.decisionTimer<=0){
+      const angle=Math.random()*Math.PI*2;
+      const radius=2.5+Math.random()*5;
+      let x=animal.zone.x+Math.cos(angle)*radius;
+      let z=animal.zone.z+Math.sin(angle)*radius;
+      x=Math.max(-MAP_HALF_SIZE+3,Math.min(MAP_HALF_SIZE-3,x));
+      z=Math.max(-MAP_HALF_SIZE+3,Math.min(MAP_HALF_SIZE-3,z));
+      animal.target.set(x,0,z);
+      animal.decisionTimer=2+Math.random()*5;
+    }
+    const speedScale=fleeing?3.1:1.0;
+    const reached=moveActorToward(animal,animal.target.x,animal.target.z,dt,.28,speedScale,null,false);
+    if(!reached && pointBlocked(animal.target.x,animal.target.z,.48)){
+      animal.target.set(animal.zone.x,0,animal.zone.z);
+      animal.navigation=null;
+    }
+  }
+}
+
+function updateWildlifeRecovery(dt){
+  for(const zone of wildlifeZones){
+    if(zone.count>=zone.capacity) continue;
+    zone.recoveryTimer-=dt;
+    if(zone.recoveryTimer<=0){
+      if(spawnDeerInZone(zone)){
+        zone.recoveryTimer=45;
+      }
+    }
+  }
+}
+
+const costs={house:{wood:8,stone:0},farm:{wood:12,stone:0},lumber:{wood:10,stone:0},hunter:{wood:14,stone:4},stockpile:{wood:8,stone:0},granary:{wood:8,stone:0},well:{wood:0,stone:8},quarry:{wood:12,stone:0},stoneHouse:{wood:16,stone:12},stoneWarehouse:{wood:12,stone:8}};
 document.querySelectorAll('[data-build]').forEach(btn=>btn.addEventListener('click',()=>{
   selected=btn.dataset.build;
   ensureBuildingPreview();
@@ -975,7 +1195,7 @@ function placeAtPointer(e) {
     if(spawned<2) toast('There is not enough clear space for both new villagers.');
   }
   
-  const buildingName={quarry:'Stone Quarry',stoneHouse:'Stone House',stoneWarehouse:'Stone Warehouse'}[builtType]||`${builtType[0].toUpperCase()+builtType.slice(1)}`;
+  const buildingName={quarry:'Stone Quarry',hunter:"Hunter's Shack",stoneHouse:'Stone House',stoneWarehouse:'Stone Warehouse'}[builtType]||`${builtType[0].toUpperCase()+builtType.slice(1)}`;
   refresh();toast(`${buildingName} built.`);
   // Ctrl keeps the current building tool active for repeated placement.
   if (!e.ctrlKey) setSelected('select');
@@ -1078,6 +1298,201 @@ function nearestAvailableTree(x,z) {
 }
 function moveWorkerTo(v, x, z, dt, arrive=0.55) {
   return moveActorToward(v,x,z,dt,arrive,2.0);
+}
+function updateHunterJobs(dt){
+  for(const shack of hunterShacks){
+    while(shack.workers.length<HUNTER_WORKER_CAPACITY){
+      const villager=villagers.find(v=>!v.job);
+      if(!villager) break;
+      villager.job=shack;
+      villager.nameTag.setStatus('Hunter');
+      makeHunterEquipment(villager);
+      shack.workers.push({
+        villager,phase:'idle',timer:0,deer:null,cargo:0,meatMesh:null,
+        searchRetryTimer:0,storeTarget:null,storeApproach:null,
+        storeApproachRevision:-1,storeRetryTimer:0,returnApproach:null,
+        returnApproachRevision:-1
+      });
+    }
+    for(const worker of shack.workers){
+      const v=worker.villager;
+      if(v.eatingState!=='none') continue;
+
+      if(worker.storeApproachRevision!==buildingLayoutRevision){
+        worker.storeTarget=null;
+        worker.storeApproach=null;
+        worker.storeApproachRevision=buildingLayoutRevision;
+        worker.storeRetryTimer=0;
+      }
+      if(worker.returnApproachRevision!==buildingLayoutRevision){
+        worker.returnApproach=null;
+        worker.returnApproachRevision=buildingLayoutRevision;
+      }
+      if(worker.storeTarget&&!granaries.includes(worker.storeTarget)){
+        worker.storeTarget=null;
+        worker.storeApproach=null;
+        worker.storeRetryTimer=0;
+      }
+
+      if(worker.phase==='idle'){
+        if(worker.searchRetryTimer>0){
+          worker.searchRetryTimer=Math.max(0,worker.searchRetryTimer-dt);
+          v.nameTag.setStatus('Awaiting Deer');
+          continue;
+        }
+        const animal=nearestLivingDeer(shack.x,shack.z);
+        if(!animal){
+          worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
+          v.nameTag.setStatus('Awaiting Deer');
+          continue;
+        }
+        animal.claimedBy=v;
+        worker.deer=animal;
+        worker.phase='toDeer';
+        v.navigation=null;
+        v.nameTag.setStatus('Tracking');
+      }
+
+      if(worker.phase==='toDeer'){
+        const animal=worker.deer;
+        if(!animal||animal.state==='harvested'||animal.claimedBy!==v){
+          worker.deer=null;worker.phase='idle';worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
+          v.navigation=null;continue;
+        }
+        if(moveWorkerTo(v,animal.g.position.x,animal.g.position.z,dt,.95)){
+          animal.state='hunted';
+          worker.phase='hunting';
+          worker.timer=HUNTER_HUNT_SECONDS;
+          v.nameTag.setStatus('Hunting');
+        }else if(navigationFailed(v)){
+          animal.claimedBy=null;
+          worker.deer=null;worker.phase='idle';worker.searchRetryTimer=HUNTER_SEARCH_RETRY_SECONDS;
+          v.navigation=null;
+          v.nameTag.setStatus('Blocked');
+        }else{
+          v.nameTag.setStatus('Tracking');
+        }
+        continue;
+      }
+
+      if(worker.phase==='hunting'){
+        const animal=worker.deer;
+        if(!animal){worker.phase='idle';continue;}
+        worker.timer-=dt;
+        v.g.rotation.y=Math.atan2(animal.g.position.x-v.g.position.x,animal.g.position.z-v.g.position.z);
+        v.nameTag.setStatus('Hunting');
+        if(worker.timer<=0){
+          animal.state='fallen';
+          animal.g.position.y=.18;
+          animal.g.rotation.z=Math.PI/2;
+          worker.phase='harvesting';
+          worker.timer=HUNTER_HARVEST_SECONDS;
+          v.nameTag.setStatus('Harvesting');
+        }
+        continue;
+      }
+
+      if(worker.phase==='harvesting'){
+        const animal=worker.deer;
+        if(!animal){worker.phase='idle';continue;}
+        worker.timer-=dt;
+        v.g.rotation.y=Math.atan2(animal.g.position.x-v.g.position.x,animal.g.position.z-v.g.position.z);
+        v.nameTag.setStatus('Harvesting');
+        if(worker.timer<=0){
+          scene.remove(animal.g);
+          const deerIndex=deer.indexOf(animal);
+          if(deerIndex>=0) deer.splice(deerIndex,1);
+          animal.state='harvested';
+          animal.claimedBy=null;
+          animal.zone.count=Math.max(0,animal.zone.count-1);
+          animal.zone.recoveryTimer=45;
+
+          worker.cargo=HUNTER_MEAT_PER_HUNT;
+          worker.meatMesh=new THREE.Group();
+          for(const [x,y,z,s] of [[-.12,1.02,-.20,.16],[.10,1.08,-.22,.14],[0,1.18,-.05,.15]]){
+            const piece=new THREE.Mesh(new THREE.DodecahedronGeometry(s,0),mats.meat);
+            piece.position.set(x,y,z);piece.castShadow=true;worker.meatMesh.add(piece);
+          }
+          v.g.add(worker.meatMesh);
+          setHunterCarryingMeat(v,true);
+          worker.deer=null;
+          worker.phase='toGranary';
+          worker.storeTarget=null;
+          worker.storeApproach=null;
+          worker.storeApproachRevision=-1;
+          v.nameTag.setStatus('Delivering Meat');
+        }
+        continue;
+      }
+
+      if(worker.phase==='toGranary'){
+        if(worker.storeRetryTimer>0){
+          worker.storeRetryTimer=Math.max(0,worker.storeRetryTimer-dt);
+          v.nameTag.setStatus('Awaiting Granary');
+          continue;
+        }
+        if(!worker.storeApproach){
+          const destination=nearestReachableBuilding(
+            granaries,shack.x,shack.z,v.g.position.x,v.g.position.z);
+          worker.storeTarget=destination?destination.building:null;
+          worker.storeApproach=destination?destination.approach:null;
+          worker.storeApproachRevision=buildingLayoutRevision;
+          if(!destination){
+            worker.storeRetryTimer=HUNTER_ROUTE_RETRY_SECONDS;
+            v.nameTag.setStatus('Awaiting Granary');
+            continue;
+          }
+        }
+        if(moveWorkerTo(v,worker.storeApproach.x,worker.storeApproach.z,dt)){
+          if(foodCapacity()-food<worker.cargo){
+            v.nameTag.setStatus('Storage Full');
+            continue;
+          }
+          food+=worker.cargo;
+          worker.cargo=0;
+          if(worker.meatMesh){v.g.remove(worker.meatMesh);worker.meatMesh=null;}
+          setHunterCarryingMeat(v,false);
+          refresh();
+          worker.phase='return';
+          worker.storeTarget=null;
+          worker.storeApproach=null;
+          worker.storeApproachRevision=-1;
+          worker.returnApproach=buildingInteractionPoint(shack,v.g.position.x,v.g.position.z);
+          worker.returnApproachRevision=buildingLayoutRevision;
+          v.nameTag.setStatus('Hunter');
+        }else if(navigationFailed(v)){
+          worker.storeTarget=null;
+          worker.storeApproach=null;
+          worker.storeRetryTimer=HUNTER_ROUTE_RETRY_SECONDS;
+          v.navigation=null;
+          v.nameTag.setStatus('Blocked');
+        }else{
+          v.nameTag.setStatus('Delivering Meat');
+        }
+        continue;
+      }
+
+      if(worker.phase==='return'){
+        if(worker.returnApproachRevision!==buildingLayoutRevision){
+          worker.returnApproach=buildingInteractionPoint(shack,v.g.position.x,v.g.position.z);
+          worker.returnApproachRevision=buildingLayoutRevision;
+        }
+        if(!worker.returnApproach){
+          worker.phase='idle';
+          continue;
+        }
+        if(moveWorkerTo(v,worker.returnApproach.x,worker.returnApproach.z,dt)){
+          worker.phase='idle';
+          worker.searchRetryTimer=1;
+          v.nameTag.setStatus('Hunter');
+        }else if(navigationFailed(v)){
+          worker.returnApproach=null;
+          worker.returnApproachRevision=-1;
+          v.navigation=null;
+        }
+      }
+    }
+  }
 }
 function updateLumberJobs(dt) {
   for (const camp of lumberCamps) {
@@ -1528,10 +1943,9 @@ function updateFoodConsumption(dt) {
   updateVillagerHunger(dt);
 }
 
-const clock=new THREE.Clock();
-function animate(){
-  requestAnimationFrame(animate);
-  const dt=Math.min(clock.getDelta(),.05), t=clock.elapsedTime;
+function updateGameSimulation(dt){
+  simulationTime+=dt;
+  const t=simulationTime;
   for(const v of villagers){
     if (v.job || v.eatingState !== 'none') continue;
     const p=v.g.position, dir=v.target.clone().sub(p);dir.y=0;
@@ -1548,11 +1962,27 @@ function animate(){
     }
     v.g.position.y=Math.abs(Math.sin(t*5+v.phase))*.045;
   }
-  moveCameraWithKeys(dt);
   updateFarmJobs(dt);
   updateLumberJobs(dt);
   updateQuarryJobs(dt);
+  updateHunterJobs(dt);
+  updateDeer(dt);
+  updateWildlifeRecovery(dt);
   updateFoodConsumption(dt);
+}
+function advanceGameSimulation(realDt){
+  const gameDelta=realDt*simulationSpeed;
+  const steps=Math.max(1,Math.ceil(gameDelta/MAX_SIMULATION_STEP));
+  const stepDelta=gameDelta/steps;
+  for(let i=0;i<steps;i++) updateGameSimulation(stepDelta);
+}
+
+const clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const realDt=Math.min(clock.getDelta(),.05);
+  moveCameraWithKeys(realDt);
+  advanceGameSimulation(realDt);
   commitFootTraffic();
   controls.update();constrainCameraTarget();renderer.render(scene,camera);
 }
