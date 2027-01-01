@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 2.7</title>
+  <title>The Last Haven — Prototype 2.8.1</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -51,7 +51,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 2.7</div>
+      <div class="sub">A living settlement-builder prototype · 2.8.1</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -250,6 +250,9 @@ const occupied=[];
 const buildingObstacles=[];
 let buildingLayoutRevision=0;
 const NPC_RADIUS=.30;
+const TREE_CANOPY_RADIUS=.9;
+const TREE_WORK_CLEARANCE=.20;
+const TREE_WORK_ARRIVAL=.12;
 const FOOD_ROUTE_RETRY_SECONDS=5;
 const FARM_ROUTE_RETRY_SECONDS=3;
 const villagers=[];
@@ -691,6 +694,7 @@ function moveActorToward(v,x,z,dt,arrive=.55,speedScale=2,ignore=null,paintTrail
   }
   const fromX=p.x,fromZ=p.z;
   p.x=nx;p.z=nz;
+  if(v.rig) v.animationDistance+=Math.hypot(nx-fromX,nz-fromZ);
   if(paintTrail) recordFootTraffic(v,fromX,fromZ,nx,nz);
   v.g.rotation.y=Math.atan2(dx,dz);
   return actorReachedPoint(p,x,z,arrive,ignore);
@@ -795,7 +799,7 @@ function building(type,x,z,initial=false,preview=false,rotationY=0){
     });
     buildingLayoutRevision++;
   }
-  if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,phase:'idle',timer:0,carry:0,logMesh:null,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
+  if(type==='lumber') lumberCamps.push({x,z,group:g,worker:null,tree:null,workPoint:null,phase:'idle',timer:0,carry:0,logMesh:null,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
   if(type==='stockpile') stockpiles.push({x,z,group:g});
   if(type==='granary') granaries.push({x,z,group:g});
   if(type==='farm') farms.push({x,z,group:g,worker:null,timer:0,phase:'working',carry:0,foodMesh:null,workTarget:null,workMoveTimer:0,workRouteRevision:buildingLayoutRevision,workRetryTimer:0,storeTarget:null,storeApproach:null,storeApproachRevision:-1,storeRetryTimer:0});
@@ -820,6 +824,7 @@ function removeTreesIntersectingBuilding(type,x,z,rotationY=0){
     if(!removedTrees.has(camp.tree)) continue;
     const workerIsWorkingOnTree=camp.phase==='toTree'||camp.phase==='chopping';
     camp.tree=null;
+    camp.workPoint=null;
     if(workerIsWorkingOnTree){
       camp.phase='idle';
       camp.timer=0;
@@ -973,19 +978,248 @@ function nearbyVillagerSpawn(x,z){
   }
   return null;
 }
+function createVillagerClothTexture(){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=32;
+  const context=canvas.getContext('2d');
+  const image=context.createImageData(canvas.width,canvas.height);
+  let seed=0x28C10;
+  for(let i=0;i<image.data.length;i+=4){
+    seed=(seed*1664525+1013904223)>>>0;
+    const thread=194+((seed>>>24)%35);
+    const weave=((i/4|0)%canvas.width)%2===0?3:0;
+    image.data[i]=thread+weave;
+    image.data[i+1]=thread+weave;
+    image.data[i+2]=thread+weave;
+    image.data[i+3]=255;
+  }
+  context.putImageData(image,0,0);
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
+  texture.repeat.set(2,2);
+  return texture;
+}
+const villagerClothTexture=createVillagerClothTexture();
+const villagerStyle={
+  skins:[0xe0b68e,0xefc99f,0xc98d69].map(mat),
+  hair:[
+    mat(0x342c25),mat(0x594331),mat(0x9a7445),mat(0x292b30),mat(0x8b4436),mat(0xb7a17c),mat(0x664f65)
+  ],
+  tunics:[0x9a6245,0x526f8b,0x9b874c,0x765b82,0x52745c,0x9b745d,0x52666e,0x9a805b,0x8c514e,0x72806a,0x9d6f43,0x5a7180].map(color=>
+    new THREE.MeshStandardMaterial({color,roughness:1,map:villagerClothTexture})),
+  trousers:[0x51463a,0x46535a,0x63533e,0x4c4656,0x625148,0x596148].map(color=>
+    new THREE.MeshStandardMaterial({color,roughness:1,map:villagerClothTexture})),
+  boots:mat(0x463329),belt:mat(0x563a28),buckle:mat(0xd1b36a),
+  eyes:[0x30271f,0x493429,0x31504a].map(mat),mouth:mat(0x8a5142),linen:mat(0xd9ccb0),
+  hat:mat(0xb08a4f),
+  axeMetal:mat(0x8b9289),hoeMetal:mat(0x8b9289)
+};
+const villagerGeometry={
+  torso:new THREE.CylinderGeometry(.20,.26,.64,7),
+  head:new THREE.SphereGeometry(.185,8,6),
+  cap:new THREE.SphereGeometry(.196,8,5),
+  hairSide:new THREE.SphereGeometry(.07,6,5),
+  eye:new THREE.SphereGeometry(.022,6,5),
+  nose:new THREE.SphereGeometry(.035,6,5),
+  mouth:new THREE.BoxGeometry(.075,.018,.012),
+  ear:new THREE.SphereGeometry(.045,6,5),
+  limb:new THREE.CylinderGeometry(.075,.085,.26,6),
+  upperLeg:new THREE.CylinderGeometry(.092,.082,.27,6),
+  lowerLeg:new THREE.CylinderGeometry(.073,.065,.25,6),
+  hand:new THREE.SphereGeometry(.068,6,5),
+  boot:new THREE.BoxGeometry(.16,.12,.28),
+  belt:new THREE.CylinderGeometry(.238,.248,.07,7),
+  buckle:new THREE.BoxGeometry(.075,.065,.025),
+  handle:new THREE.CylinderGeometry(.025,.032,.58,5),
+  hoeHandle:new THREE.CylinderGeometry(.023,.03,.78,5),
+  axeBlade:new THREE.BoxGeometry(.20,.18,.045),
+  hoeHead:new THREE.BoxGeometry(.22,.07,.045),
+  carriedLog:new THREE.CylinderGeometry(.075,.075,1.02,6),
+  hatBand:new THREE.TorusGeometry(.17,.025,4,8),
+  hatTop:new THREE.CylinderGeometry(.14,.18,.13,7),
+  brow:new THREE.BoxGeometry(.07,.016,.014),
+  freckle:new THREE.SphereGeometry(.012,4,3)
+};
+
+function addVillagerLimb(parent,geometry,material,x,y,z){
+  const mesh=new THREE.Mesh(geometry,material);
+  mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);
+  return mesh;
+}
+
+function makeVillagerEquipment(v){
+  const rightHand=v.rig.rightHand,leftHand=v.rig.leftHand;
+  const axe=new THREE.Group();
+  const axeHandle=new THREE.Mesh(villagerGeometry.handle,mats.wood);
+  axeHandle.position.y=.22;axeHandle.castShadow=true;axe.add(axeHandle);
+  const axeBlade=new THREE.Mesh(villagerGeometry.axeBlade,villagerStyle.axeMetal);
+  axeBlade.position.set(.105,.43,0);axeBlade.castShadow=true;axe.add(axeBlade);
+  axeBlade.rotation.z=-Math.PI/4;
+  axe.position.set(0,-.08,.025);
+  axe.rotation.set(0,0,Math.PI);
+  rightHand.add(axe);
+
+  const hoe=new THREE.Group();
+  const hoeHandle=new THREE.Mesh(villagerGeometry.hoeHandle,mats.wood);
+  hoeHandle.position.y=.36;hoeHandle.castShadow=true;hoe.add(hoeHandle);
+  const hoeHead=new THREE.Mesh(villagerGeometry.hoeHead,villagerStyle.hoeMetal);
+  hoeHead.position.set(0,.65,0);hoeHead.castShadow=true;hoe.add(hoeHead);
+  hoe.position.set(0,-.17,.04);
+  hoe.rotation.set(.45,0,Math.PI);
+  rightHand.add(hoe);
+
+  const bow=new THREE.Group();
+  const bowGrip=new THREE.Mesh(new THREE.CylinderGeometry(.025,.035,.12,5),mats.wood);
+  bow.add(bowGrip);
+  const bowUpper=new THREE.Mesh(new THREE.CylinderGeometry(.022,.03,.34,5),mats.wood);
+  bowUpper.position.set(.075,.20,0);bowUpper.rotation.z=-.34;bow.add(bowUpper);
+  const bowLower=new THREE.Mesh(new THREE.CylinderGeometry(.022,.03,.34,5),mats.wood);
+  bowLower.position.set(.075,-.20,0);bowLower.rotation.z=.34;bow.add(bowLower);
+  const bowString=new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(.15,.36,0),new THREE.Vector3(0,0,0),new THREE.Vector3(.15,-.36,0)
+    ]),
+    new THREE.LineBasicMaterial({color:0xd7c99e})
+  );
+  bow.add(bowString);bow.position.set(0,-.12,.08);bow.rotation.z=-.10;
+  bow.traverse(object=>{if(object.isMesh)object.castShadow=true;});
+  rightHand.add(bow);
+
+  const meat=new THREE.Group();
+  for(const [x,y,z,size] of [[-.12,.02,.05,.14],[.08,.05,.08,.13],[0,-.12,.13,.14]]){
+    const piece=new THREE.Mesh(new THREE.DodecahedronGeometry(size,0),mats.meat);
+    piece.position.set(x,y,z);piece.castShadow=true;meat.add(piece);
+  }
+  leftHand.add(meat);
+  v.equipment={axe,hoe,bow,meat};
+  v.hunterEquipment={bow,meat};
+  axe.visible=false;
+  hoe.visible=false;
+  bow.visible=false;
+  setHunterCarryingMeat(v,false);
+}
+
+function createVillagerModel(index){
+  const g=new THREE.Group();
+  const character=new THREE.Group();
+  g.add(character);
+  const appearanceSeed=(index*1103515245+12345)>>>0;
+  const tunic=villagerStyle.tunics[appearanceSeed%villagerStyle.tunics.length];
+  const trousers=villagerStyle.trousers[(appearanceSeed>>>4)%villagerStyle.trousers.length];
+  const skin=villagerStyle.skins[(appearanceSeed>>>6)%villagerStyle.skins.length];
+  const hairMaterial=villagerStyle.hair[(appearanceSeed>>>8)%villagerStyle.hair.length];
+  const widthVariation=.96+((appearanceSeed>>>12)%7)*.012;
+  const heightVariation=.96+((appearanceSeed>>>16)%9)*.01;
+  const depthVariation=.97+((appearanceSeed>>>20)%7)*.01;
+  character.scale.set(widthVariation,heightVariation,depthVariation);
+
+  const torso=new THREE.Group();
+  torso.position.y=.99;
+  character.add(torso);
+  addVillagerLimb(torso,villagerGeometry.torso,tunic,0,0,0);
+  const belt=addVillagerLimb(torso,villagerGeometry.belt,villagerStyle.belt,0,-.20,0);
+  belt.scale.set(1,.72,1);
+  const buckle=addVillagerLimb(torso,villagerGeometry.buckle,villagerStyle.buckle,0,-.20,.245);
+
+  const head=new THREE.Group();
+  head.position.set(0,1.48,0);
+  character.add(head);
+  addVillagerLimb(head,villagerGeometry.head,skin,0,0,0);
+  for(const side of [-1,1]){
+    addVillagerLimb(head,villagerGeometry.ear,skin,side*.18,-.01,0);
+    addVillagerLimb(head,villagerGeometry.eye,villagerStyle.eyes[(appearanceSeed>>>10)%villagerStyle.eyes.length],side*.066,.014,.162);
+    const eyebrow=addVillagerLimb(head,villagerGeometry.brow,hairMaterial,side*.066,.067,.16);
+    eyebrow.rotation.z=side*.08;
+  }
+  const nose=addVillagerLimb(head,villagerGeometry.nose,skin,0,-.035,.181);
+  nose.scale.set(.72,1,1.1);
+  addVillagerLimb(head,villagerGeometry.mouth,villagerStyle.mouth,0,-.105,.17);
+  const cap=addVillagerLimb(head,villagerGeometry.cap,hairMaterial,0,.095,-.005);
+  cap.scale.set(1,.56,1);
+  const hairStyle=(appearanceSeed>>>14)%5;
+  if(hairStyle!==1){
+    for(const side of [-1,1]){
+      addVillagerLimb(head,villagerGeometry.hairSide,hairMaterial,side*.155,-.015,-.025);
+    }
+  }
+  if(hairStyle===2||hairStyle===4){
+    const ponytail=addVillagerLimb(head,villagerGeometry.hairSide,hairMaterial,0,-.075,-.17);
+    ponytail.scale.set(hairStyle===4?1.05:.82,hairStyle===4?1.65:1.35,1.05);
+  }else if(hairStyle===1||hairStyle===3){
+    const fringe=addVillagerLimb(head,villagerGeometry.hairSide,hairMaterial,0,.065,.15);
+    fringe.scale.set(hairStyle===3?1.9:1.5,.6,.8);
+  }
+  const faceVariation=(appearanceSeed>>>18)%4;
+  if(faceVariation===1||faceVariation===3){
+    for(const side of [-1,1]){
+      const freckle=addVillagerLimb(head,villagerGeometry.freckle,villagerStyle.mouth,side*.11,-.045,.155);
+      freckle.scale.setScalar(faceVariation===3?1.3:1);
+    }
+  }
+  const wearsHeadband=(appearanceSeed>>>22)%5===0;
+  const wearsCap=(appearanceSeed>>>25)%4===0&&!wearsHeadband;
+  if(wearsHeadband){
+    const band=addVillagerLimb(head,villagerGeometry.hatBand,villagerStyle.linen,0,.085,0);
+    band.rotation.x=Math.PI/2;
+  }else if(wearsCap){
+    const cap=addVillagerLimb(head,villagerGeometry.hatTop,villagerStyle.hat,0,.19,0);
+    cap.scale.set(1,.85,1);
+  }
+
+  const arms=[],elbows=[];
+  let rightHand,leftHand;
+  for(const side of [-1,1]){
+    const shoulder=new THREE.Group();
+    shoulder.position.set(side*.27,1.27,0);
+    character.add(shoulder);
+    addVillagerLimb(shoulder,villagerGeometry.limb,tunic,0,-.12,0);
+    const elbow=new THREE.Group();
+    elbow.position.y=-.24;
+    shoulder.add(elbow);
+    elbows.push(elbow);
+    addVillagerLimb(elbow,villagerGeometry.limb,skin,0,-.105,0);
+    const hand=addVillagerLimb(elbow,villagerGeometry.hand,skin,0,-.245,.018);
+    arms.push(shoulder);
+    if(side===1) rightHand=hand;
+    else leftHand=hand;
+  }
+
+  const legs=[];
+  for(const side of [-1,1]){
+    const hip=new THREE.Group();
+    hip.position.set(side*.12,.73,0);
+    character.add(hip);
+    addVillagerLimb(hip,villagerGeometry.upperLeg,trousers,0,-.135,0);
+    const knee=new THREE.Group();
+    knee.position.y=-.34;
+    hip.add(knee);
+    addVillagerLimb(knee,villagerGeometry.lowerLeg,trousers,0,-.15,0);
+    const boot=addVillagerLimb(knee,villagerGeometry.boot,villagerStyle.boots,0,-.32,.045);
+    legs.push(hip);
+  }
+  g.position.y=0;
+  return {
+    g,character,torso,head,arms,elbows,legs,
+    rightHand,leftHand,
+    tunicColor:tunic.color.getHex(),hairColor:hairMaterial.color.getHex(),
+    hairStyle,faceVariation,wearsHeadband,wearsCap,
+    variation:{width:widthVariation,height:heightVariation,depth:depthVariation}
+  };
+}
+
 function makeVillager(x,z,index){
   const spawn=nearbyVillagerSpawn(x,z);
   if(!spawn) return null;
-  const g=new THREE.Group();g.position.set(spawn.x,0,spawn.z);
-  const tunic=mat([0x9a6245,0x526f8b,0x9b874c,0x765b82][index%4]);
-  const body=new THREE.Mesh(new THREE.CylinderGeometry(.22,.27,.72,6),tunic);body.position.y=.58;body.castShadow=true;g.add(body);
-  const head=new THREE.Mesh(new THREE.SphereGeometry(.2,8,6),mat(0xe0b68e));head.position.y=1.08;head.castShadow=true;g.add(head);
-  const hair=new THREE.Mesh(new THREE.SphereGeometry(.205,8,5),mat(index%2?0x594331:0x342c25));hair.position.set(0,1.19,0);hair.scale.y=.55;g.add(hair);
+  const rig=createVillagerModel(index);
+  const {g}=rig;
+  g.position.set(spawn.x,0,spawn.z);
   scene.add(g);
   const name = VILLAGER_NAMES[index % VILLAGER_NAMES.length] + (index >= VILLAGER_NAMES.length ? ` ${Math.floor(index / VILLAGER_NAMES.length)+1}` : '');
   const nameTag = makeVillagerLabel(g, name);
   const angle=Math.random()*Math.PI*2, radius=3+Math.random()*5;
-  const villager={g,name,nameTag,home:new THREE.Vector3(spawn.x,0,spawn.z),target:new THREE.Vector3(spawn.x+Math.cos(angle)*radius,0,spawn.z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6,hungerTimer:Math.random()*VILLAGER_EAT_INTERVAL,eatingState:'none',eatTimer:0,foodTarget:null,foodApproach:null,foodApproachRevision:-1,navigation:null};
+  const villager={g,rig,name,nameTag,home:new THREE.Vector3(spawn.x,0,spawn.z),target:new THREE.Vector3(spawn.x+Math.cos(angle)*radius,0,spawn.z+Math.sin(angle)*radius),speed:.45+Math.random()*.25,phase:Math.random()*6,hungerTimer:Math.random()*VILLAGER_EAT_INTERVAL,eatingState:'none',eatTimer:0,foodTarget:null,foodApproach:null,foodApproachRevision:-1,navigation:null,animationTime:Math.random()*Math.PI*2,animationWalkBlend:0,animationWorkBlend:0,animationDistance:0,workCycle:0,workAnimation:null};
+  makeVillagerEquipment(villager);
   villagers.push(villager);
   return villager;
 }
@@ -1085,49 +1319,12 @@ for(const zone of wildlifeZones){
 }
 
 function makeHunterEquipment(v){
-  if(v.hunterEquipment) return v.hunterEquipment;
-  const bow=new THREE.Group();
-  const handle=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,.13,5),mats.wood);
-  bow.add(handle);
-  const upper=new THREE.Mesh(new THREE.CylinderGeometry(.025,.035,.40,5),mats.wood);
-  upper.position.set(.09,.24,0);upper.rotation.z=-.36;bow.add(upper);
-  const lower=new THREE.Mesh(new THREE.CylinderGeometry(.025,.035,.40,5),mats.wood);
-  lower.position.set(.09,-.24,0);lower.rotation.z=.36;bow.add(lower);
-  const stringGeometry=new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(.20,.42,0),new THREE.Vector3(0,0,0),new THREE.Vector3(.20,-.42,0)
-  ]);
-  const string=new THREE.Line(stringGeometry,new THREE.LineBasicMaterial({color:0xd7c99e}));
-  bow.add(string);
-  bow.position.set(.40,.60,.25);bow.rotation.z=-.12;bow.rotation.x=.10;
-  bow.traverse(o=>{if(o.isMesh){o.castShadow=true;}});
-  v.g.add(bow);
-
-  const arm=new THREE.Mesh(new THREE.CylinderGeometry(.09,.11,.42,6),mats.wood);
-  arm.position.set(.28,.78,.10);
-  arm.rotation.z=-.55;
-  arm.castShadow=true;
-  v.g.add(arm);
-  const hand=new THREE.Mesh(new THREE.SphereGeometry(.085,6,5),new THREE.MeshStandardMaterial({color:0xe0b68e,roughness:1}));
-  hand.position.set(.40,.60,.25);
-  hand.castShadow=true;
-  v.g.add(hand);
-
-  const meat=new THREE.Group();
-  for(const [x,y,z,s] of [[-.12,.02,.05,.16],[.08,.05,.08,.14],[0,-.12,.13,.15]]){
-    const bundle=new THREE.Mesh(new THREE.DodecahedronGeometry(s,0),mats.meat);
-    bundle.position.set(x,y,z);bundle.castShadow=true;meat.add(bundle);
-  }
-  meat.position.set(-.36,.82,.10);meat.visible=false;
-  v.g.add(meat);
-  v.hunterEquipment={bow,arm,hand,meat};
-  return v.hunterEquipment;
+  return v.hunterEquipment||v.equipment;
 }
 
 function setHunterCarryingMeat(v,carrying){
   const equipment=makeHunterEquipment(v);
-  equipment.bow.visible=!carrying;
-  equipment.arm.visible=!carrying;
-  equipment.hand.visible=!carrying;
+  equipment.bow.visible=!carrying&&v.job?.group?.userData?.type==='hunter';
   equipment.meat.visible=carrying;
   return equipment.meat;
 }
@@ -1547,12 +1744,62 @@ renderer.domElement.addEventListener('pointercancel', () => { placementPointer =
 // Lumber work cycle: each lumber camp hires one idle villager.
 // The worker walks to a nearby tree, chops it, then carries the timber
 // back to the nearest stockpile. Wood is added only when delivered.
-function nearestAvailableTree(x,z) {
-  let best=null, bestD=Infinity;
-  for (const tree of trees) {
-    if (tree.remaining<=0||tree.removed||tree.reservedBy) continue;
-    const d=Math.hypot(tree.x-x,tree.z-z);
-    if (d<bestD && d<18) { best=tree; bestD=d; }
+function nearestAvailableTree(x,z,actorX,actorZ) {
+  const candidates=trees
+    .filter(tree=>tree.remaining>0&&!tree.removed&&!tree.reservedBy)
+    .map(tree=>({tree,distance:Math.hypot(tree.x-x,tree.z-z)}))
+    .filter(candidate=>candidate.distance<18)
+    .sort((a,b)=>a.distance-b.distance);
+  for(const candidate of candidates){
+    const workPoint=treeWorkPosition(candidate.tree,actorX,actorZ);
+    if(workPoint) return {tree:candidate.tree,workPoint};
+  }
+  return null;
+}
+function treeWorkPosition(tree,actorX,actorZ){
+  const treeScale=tree.group.scale.x;
+  const canopyRadius=TREE_CANOPY_RADIUS*treeScale;
+  const workRadius=canopyRadius+NPC_RADIUS+TREE_WORK_CLEARANCE;
+  const start={x:actorX,z:actorZ};
+  const towardActor=Math.atan2(actorZ-tree.z,actorX-tree.x);
+  let best=null,bestLength=Infinity;
+  for(let i=0;i<24;i++){
+    const offset=i===0?0:Math.ceil(i/2)*Math.PI/12*(i%2?1:-1);
+    const angle=towardActor+offset;
+    const point={
+      x:tree.x+Math.cos(angle)*workRadius,
+      z:tree.z+Math.sin(angle)*workRadius
+    };
+    if(pointBlocked(point.x,point.z,NPC_RADIUS)) continue;
+    let clearOfOtherTrees=true;
+    for(const other of trees){
+      if(other===tree||other.removed||other.remaining<=0) continue;
+      const clearance=TREE_CANOPY_RADIUS*other.group.scale.x+NPC_RADIUS+.08;
+      if(Math.hypot(point.x-other.x,point.z-other.z)<clearance){
+        clearOfOtherTrees=false;
+        break;
+      }
+    }
+    if(!clearOfOtherTrees) continue;
+    const route=movementWaypoint(actorX,actorZ,point.x,point.z);
+    if(!route) continue;
+    let routeClearsTargetTree=true,from=start;
+    const keepOut=canopyRadius+NPC_RADIUS+.04;
+    for(const step of route){
+      const dx=step.x-from.x,dz=step.z-from.z;
+      const lengthSquared=dx*dx+dz*dz;
+      const t=lengthSquared===0?0:THREE.MathUtils.clamp(
+        ((tree.x-from.x)*dx+(tree.z-from.z)*dz)/lengthSquared,0,1);
+      const closestX=from.x+dx*t,closestZ=from.z+dz*t;
+      if(Math.hypot(closestX-tree.x,closestZ-tree.z)<keepOut){
+        routeClearsTargetTree=false;
+        break;
+      }
+      from=step;
+    }
+    if(!routeClearsTargetTree) continue;
+    const length=routeLength(start,route);
+    if(length<bestLength){best=point;bestLength=length;}
   }
   return best;
 }
@@ -1771,26 +2018,31 @@ function updateLumberJobs(dt) {
     }
     const v=camp.worker;
     if (!v || v.eatingState !== 'none') continue;
+    if(camp.phase==='toGranary') v.workAnimation='woodCarry';
     if (camp.phase==='idle') {
       if (wood >= woodCapacity()) continue;
-      camp.tree=nearestAvailableTree(camp.x,camp.z);
-      if (!camp.tree) continue;
+      const target=nearestAvailableTree(camp.x,camp.z,v.g.position.x,v.g.position.z);
+      if (!target) continue;
+      camp.tree=target.tree;
+      camp.workPoint=target.workPoint;
       camp.tree.reservedBy=camp;
       camp.phase='toTree';
     }
     if (camp.phase==='toTree') {
-      if (moveWorkerTo(v,camp.tree.x+0.7,camp.tree.z,dt)) {
+      if (moveWorkerTo(v,camp.workPoint.x,camp.workPoint.z,dt,TREE_WORK_ARRIVAL)) {
         camp.phase='chopping'; camp.timer=2.8;
         v.nameTag.setStatus('Lumber');
         toast('A villager is gathering lumber.');
       } else if(navigationFailed(v)){
         if(camp.tree&&camp.tree.reservedBy===camp) camp.tree.reservedBy=null;
         camp.tree=null;
+        camp.workPoint=null;
         camp.phase='idle';
         v.navigation=null;
         v.nameTag.setStatus('Blocked');
       }
     } else if (camp.phase==='chopping') {
+      v.workAnimation='chop';
       camp.timer-=dt;
       // A subtle chopping motion while working.
       v.g.rotation.y=Math.atan2(camp.tree.x-v.g.position.x,camp.tree.z-v.g.position.z);
@@ -1804,11 +2056,8 @@ function updateLumberJobs(dt) {
           harvestedTree.reservedBy=null;
         }
         camp.carry=3;
-        if(camp.logMesh) v.g.remove(camp.logMesh);
-        camp.logMesh=new THREE.Group();
-        const carriedLog=new THREE.Mesh(new THREE.CylinderGeometry(.10,.10,.9,6),mats.wood);
-        carriedLog.rotation.z=Math.PI/2;carriedLog.position.set(0,1.0,.28);carriedLog.castShadow=true;
-        camp.logMesh.add(carriedLog);v.g.add(camp.logMesh);
+        if(camp.logMesh) camp.logMesh.parent?.remove(camp.logMesh);
+        camp.logMesh=makeCarriedWood(v);
         camp.phase='toGranary';
       }
     } else if (camp.phase==='toGranary') {
@@ -1831,10 +2080,10 @@ function updateLumberJobs(dt) {
       }
       if(moveWorkerTo(v,camp.storeApproach.x,camp.storeApproach.z,dt)){
         wood+=camp.carry; camp.carry=0; refresh();
-        if(camp.logMesh){v.g.remove(camp.logMesh);camp.logMesh=null;}
+        if(camp.logMesh){camp.logMesh.parent?.remove(camp.logMesh);camp.logMesh=null;}
         camp.phase='idle';
         // Return worker to camp area before the next task.
-        camp.tree=null; camp.storeTarget=null; camp.storeApproach=null; camp.storeApproachRevision=-1;
+        camp.tree=null; camp.workPoint=null; camp.storeTarget=null; camp.storeApproach=null; camp.storeApproachRevision=-1;
         v.nameTag.setStatus('Lumber');
       } else if(navigationFailed(v)){
         camp.storeTarget=null; camp.storeApproach=null; camp.storeApproachRevision=-1;
@@ -1879,6 +2128,7 @@ function updateQuarryJobs(dt) {
       }
 
       if(worker.phase==='toWarehouse'){
+        v.workAnimation='stoneCarry';
         if(worker.storeRetryTimer>0){
           worker.storeRetryTimer=Math.max(0,worker.storeRetryTimer-dt);
           v.nameTag.setStatus('Awaiting Warehouse');
@@ -1948,6 +2198,7 @@ function updateQuarryJobs(dt) {
         continue;
       }
       worker.phase='working';
+      v.workAnimation='quarry';
       if(stoneCapacity()-stone<STONE_PER_QUARRY_CYCLE){
         v.nameTag.setStatus('Storage Full');
         continue;
@@ -1955,6 +2206,8 @@ function updateQuarryJobs(dt) {
       const facing=Math.atan2(quarry.x-v.g.position.x,quarry.z-v.g.position.z);
       v.g.rotation.y=facing+Math.sin(worker.timer*8)*.12;
       worker.timer+=dt;
+      v.workCycle=worker.timer;
+      v.workAnimation='quarry';
       v.nameTag.setStatus('Quarry');
       if(worker.timer>=STONE_QUARRY_CYCLE_SECONDS){
         worker.timer-=STONE_QUARRY_CYCLE_SECONDS;
@@ -2063,6 +2316,20 @@ function makeCarriedFood(v) {
     load.add(fruit);
   }
   v.g.add(load);
+  return load;
+}
+function makeCarriedWood(v) {
+  const load=new THREE.Group();
+  for(const [x,y,z,rotationZ] of [[-.085,.03,-.24,.02],[.085,.12,-.24,-.025]]){
+    const log=new THREE.Mesh(villagerGeometry.carriedLog,mats.wood);
+    log.rotation.set(Math.PI/2,0,rotationZ);
+    log.position.set(x,y,z);
+    log.castShadow=true;
+    log.receiveShadow=true;
+    load.add(log);
+  }
+  load.position.set(-.005,-.07,-.02);
+  v.rig.leftHand.add(load);
   return load;
 }
 function makeCarriedStone(v) {
@@ -2203,6 +2470,7 @@ function updateFarmJobs(dt) {
     }
 
     farm.workMoveTimer-=dt;
+    v.workAnimation='hoe';
     farm.timer+=dt;
     const progress=Math.min(1,farm.timer/FOOD_CYCLE_SECONDS);
     updateFarmProgressVisual(farm,progress);
@@ -2219,10 +2487,106 @@ function updateFoodConsumption(dt) {
   updateVillagerHunger(dt);
 }
 
+function updateVillagerAnimations(dt,t){
+  for(const v of villagers){
+    const {character,torso,head,arms,elbows,legs}=v.rig;
+    const moving=v.animationDistance>Math.max(.001,dt*.045);
+    v.animationWalkBlend=THREE.MathUtils.damp(v.animationWalkBlend,moving?1:0,10,dt);
+    const workingPose=v.workAnimation&&v.workAnimation!=='stoneCarry';
+    v.animationWorkBlend=THREE.MathUtils.damp(v.animationWorkBlend,workingPose?1:0,8,dt);
+    const poseBlend=v.animationWorkBlend;
+    v.animationTime+=dt*(1.6+v.animationWalkBlend*8);
+    const gait=v.animationTime+v.phase;
+    const walkSwing=Math.sin(gait)*.55*v.animationWalkBlend;
+    const idleMotion=Math.sin(t*1.15+v.phase);
+    const isChopping=v.workAnimation==='chop';
+    const isHoeing=v.workAnimation==='hoe';
+    const isQuarrying=v.workAnimation==='quarry';
+    const isWoodCarrying=v.workAnimation==='woodCarry';
+    const isStoneCarrying=v.workAnimation==='stoneCarry';
+    character.position.y=.012*Math.sin(t*1.7+v.phase)+
+      .026*v.animationWalkBlend*(.5+.5*Math.sin(gait*2));
+    character.position.x=.008*Math.sin(t*.8+v.phase);
+    torso.rotation.z=idleMotion*.025;
+    torso.rotation.x=-.035*v.animationWalkBlend+
+      .018*Math.sin(t*.9+v.phase)*Math.max(0,1-v.animationWalkBlend);
+    head.rotation.y=Math.sin(t*.48+v.phase)*.075;
+    head.rotation.x=Math.sin(t*.72+v.phase*.7)*.035;
+    arms[0].rotation.x=walkSwing;
+    arms[1].rotation.x=-walkSwing;
+    elbows[0].rotation.x=-.12*v.animationWalkBlend;
+    elbows[1].rotation.x=-.12*v.animationWalkBlend;
+    arms[0].rotation.z=0;
+    arms[1].rotation.z=0;
+    elbows[0].rotation.z=0;
+    elbows[1].rotation.z=0;
+    legs[0].rotation.x=-Math.sin(gait)*.48*v.animationWalkBlend;
+    legs[1].rotation.x=Math.sin(gait)*.48*v.animationWalkBlend;
+    legs[0].rotation.z=Math.sin(gait)*.025*v.animationWalkBlend+idleMotion*.012;
+    legs[1].rotation.z=-Math.sin(gait)*.025*v.animationWalkBlend-idleMotion*.012;
+    if(isWoodCarrying){
+      arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,-.06,poseBlend);
+      arms[0].rotation.z=THREE.MathUtils.lerp(0,-1.0,poseBlend);
+      elbows[0].rotation.z=THREE.MathUtils.lerp(0,-2.05,poseBlend);
+      elbows[0].rotation.x=THREE.MathUtils.lerp(elbows[0].rotation.x,-.08,poseBlend);
+    }
+    if(isChopping){
+      const chopCycle=((2.8-Math.max(0,v.job?.timer||0))%1.2+1.2)%1.2;
+      const phase=chopCycle/1.2;
+      const rawStroke=phase<.36?phase/.36:1-(phase-.36)/.64;
+      const stroke=rawStroke*rawStroke*(3-2*rawStroke);
+      const raised=1-stroke;
+      arms[1].rotation.x=THREE.MathUtils.lerp(arms[1].rotation.x,-.25-.45*stroke,poseBlend);
+      arms[1].rotation.z=THREE.MathUtils.lerp(0,.32+.22*raised,poseBlend);
+      elbows[1].rotation.x=THREE.MathUtils.lerp(elbows[1].rotation.x,-.15-.50*stroke,poseBlend);
+      elbows[1].rotation.z=THREE.MathUtils.lerp(0,-.22-3.10*raised,poseBlend);
+      v.equipment.axe.rotation.x=THREE.MathUtils.damp(
+        v.equipment.axe.rotation.x,.12+.90*stroke,14,dt);
+      arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,-.08,poseBlend);
+      arms[0].rotation.z=THREE.MathUtils.lerp(arms[0].rotation.z,-.12,poseBlend);
+      torso.rotation.x=THREE.MathUtils.lerp(torso.rotation.x,-.12+.18*stroke,poseBlend);
+    }else if(isHoeing){
+      const cycle=((v.job?.timer||0)%1.6)/1.6;
+      const rawStroke=(1-Math.cos(cycle*Math.PI*2))*.5;
+      const stroke=rawStroke*rawStroke*(3-2*rawStroke);
+      arms[1].rotation.x=THREE.MathUtils.lerp(arms[1].rotation.x,-.18-.34*stroke,poseBlend);
+      arms[1].rotation.z=THREE.MathUtils.lerp(0,-.24-.12*stroke,poseBlend);
+      elbows[1].rotation.x=THREE.MathUtils.lerp(elbows[1].rotation.x,-.10-.18*stroke,poseBlend);
+      arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,.10,poseBlend);
+      elbows[0].rotation.x=THREE.MathUtils.lerp(elbows[0].rotation.x,-.10,poseBlend);
+      torso.rotation.x=THREE.MathUtils.lerp(torso.rotation.x,.025+.075*stroke,poseBlend);
+    }else if(isQuarrying){
+      const workCycle=v.workCycle||0;
+      const strike=Math.sin(workCycle*4.4);
+      arms[1].rotation.x=THREE.MathUtils.lerp(arms[1].rotation.x,-.15-.34*strike,poseBlend);
+      arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,.12+.20*strike,poseBlend);
+      elbows[1].rotation.x=THREE.MathUtils.lerp(elbows[1].rotation.x,-.12,poseBlend);
+      elbows[0].rotation.x=THREE.MathUtils.lerp(elbows[0].rotation.x,-.12,poseBlend);
+      torso.rotation.x=THREE.MathUtils.lerp(torso.rotation.x,-.035+.045*strike,poseBlend);
+    }
+    if(!isChopping){
+      v.equipment.axe.rotation.x=THREE.MathUtils.damp(v.equipment.axe.rotation.x,0,10,dt);
+    }
+    if(isStoneCarrying){
+      torso.rotation.x-=.045;
+      arms[0].rotation.x*=.82;
+      arms[1].rotation.x*=.82;
+    }
+    const jobType=v.job?.group?.userData?.type;
+    const working=v.eatingState==='none';
+    v.equipment.axe.visible=working&&jobType==='lumber'&&!isWoodCarrying;
+    v.equipment.hoe.visible=working&&jobType==='farm';
+    v.equipment.bow.visible=working&&jobType==='hunter'&&!v.equipment.meat.visible;
+    v.animationDistance=0;
+  }
+}
+
 function updateGameSimulation(dt){
   simulationTime+=dt;
   const t=simulationTime;
   for(const v of villagers){
+    v.animationDistance=0;
+    v.workAnimation=null;
     if (v.job || v.eatingState !== 'none') continue;
     const p=v.g.position, dir=v.target.clone().sub(p);dir.y=0;
     if(dir.length()<.22){
@@ -2236,7 +2600,6 @@ function updateGameSimulation(dt){
         v.target.set(v.home.x+Math.cos(a)*r,0,v.home.z+Math.sin(a)*r);
       }
     }
-    v.g.position.y=Math.abs(Math.sin(t*5+v.phase))*.045;
   }
   updateFarmJobs(dt);
   updateLumberJobs(dt);
@@ -2245,6 +2608,7 @@ function updateGameSimulation(dt){
   updateDeer(dt);
   updateWildlifeRecovery(dt);
   updateFoodConsumption(dt);
+  updateVillagerAnimations(dt,t);
 }
 function advanceGameSimulation(realDt){
   const gameDelta=realDt*simulationSpeed;

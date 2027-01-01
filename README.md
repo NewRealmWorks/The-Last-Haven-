@@ -1,4 +1,24 @@
-# The Last Haven — Prototype 2.7
+# The Last Haven — Prototype 2.8.1
+
+## Changes in Prototype 2.8.1
+
+- Repositioned lumber loads onto a raised supporting hand, using two shared-geometry logs carried over the shoulder and behind the head; walking keeps the support pose while legs continue to stride.
+- Reworked axe and hoe grip transforms. Lumberjacks lift the axe outward, drive it forward and down, and pitch the diagonally set blade through the stroke; farming uses a simulation-timed ground-directed hoe stroke.
+- Lumberjacks now select a reachable, tree-size-aware work position outside the foliage, leave clearance from neighboring trees, and face the trunk before chopping.
+- Added a restrained quarry striking motion and a slight forward lean while existing stones are carried on the back; stone and hunter-meat load models/placements remain unchanged.
+- Added more persistent villager clothing, hair, facial-feature, headband/hat, and proportion variants. All added variants reuse shared geometries and materials.
+- Existing gameplay mechanics, movement speeds, job timers, gathering rates, resources, deliveries, map, wildlife, buildings, terrain, and UI are unchanged.
+
+## Prototype 2.8 — Villager Model and Animation Overhaul
+
+## Changes in Prototype 2.8
+
+- Replaced the placeholder villagers with one shared, articulated low-poly character construction featuring separate torso, head, arms, hands, legs, and feet; simple faces; textured medieval clothing; and persistent color, hair, and proportion variation.
+- Added simulation-time idle, walking, lumber chopping, and farming poses with blended movement transitions and direction-facing preserved by the existing movement system.
+- Added hand-attached axe, hoe, and bow equipment that follows job assignment and hides for idle villagers. Hunter meat loads remain attached to the hand and replace the bow while carried.
+- Reused shared model geometry, clothing texture, and materials; retained the existing villager root groups, names, status labels, jobs, pathfinding, and resource logic.
+
+## Prototype 2.7 — Wildlife Population and Forest Expansion
 
 ## Changes in Prototype 2.7
 
