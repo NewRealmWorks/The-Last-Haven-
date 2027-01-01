@@ -1,4 +1,11 @@
-# The Last Haven — Prototype 2.8.1
+# The Last Haven — Prototype 2.8.2
+
+## Changes in Prototype 2.8.2
+
+- Added an articulated wrist pivot so the lumberjack's axe remains attached to the hand while the shoulder, elbow, and wrist coordinate the backswing, forward/downward strike, impact, and recovery.
+- Repositioned the axe handle through the hand for a firmer grip and corrected the resting blade orientation.
+- Added slightly varied, simulation-timed chopping cadence. The existing 2.8-second gathering timer and lumber work cycle are unchanged.
+- Preserved tree working positions, tree transforms, resource rates, movement, delivery, and all non-lumber features.
 
 ## Changes in Prototype 2.8.1
 

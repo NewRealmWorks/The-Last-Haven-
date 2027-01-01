@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>The Last Haven — Prototype 2.8.1</title>
+  <title>The Last Haven — Prototype 2.8.2</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -51,7 +51,7 @@
   <div class="top">
     <div class="panel">
       <h1>THE LAST HAVEN</h1>
-      <div class="sub">A living settlement-builder prototype · 2.8.1</div>
+      <div class="sub">A living settlement-builder prototype · 2.8.2</div>
     </div>
     <div class="panel" id="resources">
       <span>🌲 <b id="wood">40</b> wood <small id="woodCap">/ 100</small></span>
@@ -1056,8 +1056,8 @@ function makeVillagerEquipment(v){
   const axeBlade=new THREE.Mesh(villagerGeometry.axeBlade,villagerStyle.axeMetal);
   axeBlade.position.set(.105,.43,0);axeBlade.castShadow=true;axe.add(axeBlade);
   axeBlade.rotation.z=-Math.PI/4;
-  axe.position.set(0,-.08,.025);
-  axe.rotation.set(0,0,Math.PI);
+  axe.position.set(0,-.17,.025);
+  axe.rotation.set(0,0,0);
   rightHand.add(axe);
 
   const hoe=new THREE.Group();
@@ -1167,7 +1167,7 @@ function createVillagerModel(index){
     cap.scale.set(1,.85,1);
   }
 
-  const arms=[],elbows=[];
+  const arms=[],elbows=[],wrists=[];
   let rightHand,leftHand;
   for(const side of [-1,1]){
     const shoulder=new THREE.Group();
@@ -1179,7 +1179,11 @@ function createVillagerModel(index){
     shoulder.add(elbow);
     elbows.push(elbow);
     addVillagerLimb(elbow,villagerGeometry.limb,skin,0,-.105,0);
-    const hand=addVillagerLimb(elbow,villagerGeometry.hand,skin,0,-.245,.018);
+    const wrist=new THREE.Group();
+    wrist.position.set(0,-.205,.018);
+    elbow.add(wrist);
+    wrists.push(wrist);
+    const hand=addVillagerLimb(wrist,villagerGeometry.hand,skin,0,-.04,0);
     arms.push(shoulder);
     if(side===1) rightHand=hand;
     else leftHand=hand;
@@ -1200,7 +1204,7 @@ function createVillagerModel(index){
   }
   g.position.y=0;
   return {
-    g,character,torso,head,arms,elbows,legs,
+    g,character,torso,head,arms,elbows,wrists,legs,
     rightHand,leftHand,
     tunicColor:tunic.color.getHex(),hairColor:hairMaterial.color.getHex(),
     hairStyle,faceVariation,wearsHeadband,wearsCap,
@@ -2487,9 +2491,28 @@ function updateFoodConsumption(dt) {
   updateVillagerHunger(dt);
 }
 
+const LUMBER_CHOP_POSE=[
+  [0, -.02,0, -.08,0, 0,0, 0, 0,0, 0],
+  [.30, .48,2.30, -.28,-.32, -.68,-.12, -.06, -.04,-.12, -.08],
+  [.39, .46,2.24, -.24,-.38, -.70,-.12, -.05, -.06,-.16, -.10],
+  [.55, -1.00,.28, -.72,-.08, .86,.08, .12, .12,.12, -.12],
+  [.61, -.88,.20, -.56,-.12, .58,.06, .09, .08,.08, -.08],
+  [.74, -.28,.06, -.20,-.10, .16,.02, .025, .02,.02, -.03],
+  [.88, -.02,0, -.08,0, 0,0, 0, 0,0, 0],
+  [1, -.02,0, -.08,0, 0,0, 0, 0,0, 0]
+];
+
+function sampleLumberChopPose(phase){
+  let next=1;
+  while(next<LUMBER_CHOP_POSE.length-1&&phase>LUMBER_CHOP_POSE[next][0]) next++;
+  const from=LUMBER_CHOP_POSE[next-1],to=LUMBER_CHOP_POSE[next];
+  const blend=THREE.MathUtils.smoothstep(phase,from[0],to[0]);
+  return from.map((value,index)=>index===0?phase:THREE.MathUtils.lerp(value,to[index],blend));
+}
+
 function updateVillagerAnimations(dt,t){
   for(const v of villagers){
-    const {character,torso,head,arms,elbows,legs}=v.rig;
+    const {character,torso,head,arms,elbows,wrists,legs}=v.rig;
     const moving=v.animationDistance>Math.max(.001,dt*.045);
     v.animationWalkBlend=THREE.MathUtils.damp(v.animationWalkBlend,moving?1:0,10,dt);
     const workingPose=v.workAnimation&&v.workAnimation!=='stoneCarry';
@@ -2531,20 +2554,20 @@ function updateVillagerAnimations(dt,t){
       elbows[0].rotation.x=THREE.MathUtils.lerp(elbows[0].rotation.x,-.08,poseBlend);
     }
     if(isChopping){
-      const chopCycle=((2.8-Math.max(0,v.job?.timer||0))%1.2+1.2)%1.2;
-      const phase=chopCycle/1.2;
-      const rawStroke=phase<.36?phase/.36:1-(phase-.36)/.64;
-      const stroke=rawStroke*rawStroke*(3-2*rawStroke);
-      const raised=1-stroke;
-      arms[1].rotation.x=THREE.MathUtils.lerp(arms[1].rotation.x,-.25-.45*stroke,poseBlend);
-      arms[1].rotation.z=THREE.MathUtils.lerp(0,.32+.22*raised,poseBlend);
-      elbows[1].rotation.x=THREE.MathUtils.lerp(elbows[1].rotation.x,-.15-.50*stroke,poseBlend);
-      elbows[1].rotation.z=THREE.MathUtils.lerp(0,-.22-3.10*raised,poseBlend);
-      v.equipment.axe.rotation.x=THREE.MathUtils.damp(
-        v.equipment.axe.rotation.x,.12+.90*stroke,14,dt);
-      arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,-.08,poseBlend);
-      arms[0].rotation.z=THREE.MathUtils.lerp(arms[0].rotation.z,-.12,poseBlend);
-      torso.rotation.x=THREE.MathUtils.lerp(torso.rotation.x,-.12+.18*stroke,poseBlend);
+      const cycleLength=1.35+((v.phase%1)*.1);
+      const elapsed=2.8-Math.max(0,v.job?.timer||0);
+      const phase=(elapsed%cycleLength)/cycleLength;
+      const pose=sampleLumberChopPose(phase);
+      arms[1].rotation.x=THREE.MathUtils.lerp(arms[1].rotation.x,pose[1],poseBlend);
+      arms[1].rotation.z=THREE.MathUtils.lerp(arms[1].rotation.z,pose[2],poseBlend);
+      elbows[1].rotation.x=THREE.MathUtils.lerp(elbows[1].rotation.x,pose[3],poseBlend);
+      elbows[1].rotation.z=THREE.MathUtils.lerp(elbows[1].rotation.z,pose[4],poseBlend);
+      wrists[1].rotation.x=THREE.MathUtils.lerp(wrists[1].rotation.x,pose[5],poseBlend);
+      wrists[1].rotation.z=THREE.MathUtils.lerp(wrists[1].rotation.z,pose[6],poseBlend);
+      torso.rotation.x=THREE.MathUtils.lerp(torso.rotation.x,pose[7],poseBlend);
+      arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,pose[8],poseBlend);
+      arms[0].rotation.z=THREE.MathUtils.lerp(arms[0].rotation.z,pose[9],poseBlend);
+      elbows[0].rotation.z=THREE.MathUtils.lerp(elbows[0].rotation.z,pose[10],poseBlend);
     }else if(isHoeing){
       const cycle=((v.job?.timer||0)%1.6)/1.6;
       const rawStroke=(1-Math.cos(cycle*Math.PI*2))*.5;
@@ -2565,7 +2588,8 @@ function updateVillagerAnimations(dt,t){
       torso.rotation.x=THREE.MathUtils.lerp(torso.rotation.x,-.035+.045*strike,poseBlend);
     }
     if(!isChopping){
-      v.equipment.axe.rotation.x=THREE.MathUtils.damp(v.equipment.axe.rotation.x,0,10,dt);
+      wrists[1].rotation.x=THREE.MathUtils.damp(wrists[1].rotation.x,0,10,dt);
+      wrists[1].rotation.z=THREE.MathUtils.damp(wrists[1].rotation.z,0,10,dt);
     }
     if(isStoneCarrying){
       torso.rotation.x-=.045;
